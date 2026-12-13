@@ -9,8 +9,7 @@ import org.junit.Test
 
 /**
  * Contract examples independently transcribed from the Remote signatures at `dsh-v0.1.7-rc.2`
- * (`477b4f4`), plus the 0.1.6 spellings the client still falls back to. These shapes are unchanged
- * at `dsh-v0.2.0-rc.1`.
+ * (`477b4f4`). The 0.1.6 fallback spellings are gone: 0.3.0 removed the endpoints they named.
  */
 class Harness017ContractTest {
     private class Transport : RpcTransport {
@@ -96,28 +95,6 @@ class Harness017ContractTest {
 
         api.workspaceFileReadBytes("s", "a.png", WorkspaceByteReadOptions(range = WorkspaceByteRange(offset = 10, length = 20)))
         assertEquals(20, t.args["options"]?.jsonObject?.get("range")?.jsonObject?.get("length")?.jsonPrimitive?.int)
-    }
-
-    @Test fun `a 0_1_6 host gets the read spelled its way and base64 is decoded`() = runTest {
-        val t = Transport(); val api = DshApiClient(t)
-        val legacy = """{"absolutePath":"/w/a.png","version":"v1","bytes":3,"offset":0,"data":"AQID","eof":true}"""
-        t.answer = { path, rpcId ->
-            if (t.args.containsKey("options")) refusal(rpcId, "gateway/arguments-invalid")
-            else RpcHttpResponse(200, """{"type":"server-response","rpcId":$rpcId,"result":{"ok":true,"value":$legacy}}""")
-        }
-
-        val whole = api.workspaceFileReadBytes("s", "a.png") as RpcResult.Ok
-        assertEquals("/api/workspaceFiles/readAll", t.path)
-        assertArrayEquals(byteArrayOf(1, 2, 3), whole.value.data)
-
-        api.workspaceFileReadBytes("s", "b.png", WorkspaceByteReadOptions(baseFile = "index.html"))
-        assertEquals("/api/workspaceFiles/readRelated", t.path)
-        assertEquals("index.html", t.args["path"]?.jsonPrimitive?.content)
-        assertEquals("b.png", t.args["relativePath"]?.jsonPrimitive?.content)
-
-        api.workspaceFileReadBytes("s", "a.png", WorkspaceByteReadOptions(range = WorkspaceByteRange()))
-        assertEquals("/api/workspaceFiles/readBytes", t.path)
-        assertEquals(setOf("workspaceFileScopeId", "path", "range"), t.args.keys)
     }
 
     @Test fun `any other refusal is reported rather than retried`() = runTest {

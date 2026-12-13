@@ -87,7 +87,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 
 /** The gateway's refusal of an argument object that does not match the host method's parameters. */
-private const val ARGUMENTS_INVALID = "gateway/arguments-invalid"
 
 /** The mux has no HTTP 404; the gateway reports an absent/withdrawn export in its envelope. */
 fun RpcError.classifyCapability(): RpcError = when (code) {
@@ -720,36 +719,28 @@ class DshApiClient(
      * `workspaceFiles/readBytes` — a file's raw bytes: the whole file, one byte window, or a file
      * named relative to another.
      *
-     * Harness 0.1.7 folded `readAll` and `readRelated` into this call's `options` and began
-     * answering it as multipart, the bytes riding as their own part rather than as base64 in the
-     * JSON (see [RpcMultipart]). A 0.1.6 host refuses `options` as an unknown argument, and then
-     * the same read is made the way that host spelled it, so the caller gets the same value from
-     * either.
+     * The answer is multipart, the bytes riding as their own part rather than as base64 in the
+     * JSON (see [RpcMultipart]). Harness 0.3.0 removed the one-endpoint-per-read-shape calls this
+     * method used to fall back to (`readAll`, `readRelated` and a bare `range`), all three folded
+     * into `options`, so a refusal here is the answer rather than a signal to retry another way.
      */
     suspend fun workspaceFileReadBytes(
         sessionId: String,
         path: String,
         options: WorkspaceByteReadOptions = WorkspaceByteReadOptions(),
-    ): RpcResult<WorkspaceFileContent> {
-        val args = JsonObject(
-            fileArgs(sessionId, path) + ("options" to encodeToJsonElement(WorkspaceByteReadOptions.serializer(), options)),
-        )
-        val result = unaryWith("workspaceFiles/readBytes", buildJsonObject { put("args", args) }, ::fileContentOf)
-        if (result !is RpcResult.Err || result.error.code != ARGUMENTS_INVALID) return result
-        // A 0.1.6 host: one endpoint per read shape, and base64 data in a JSON answer.
-        val baseFile = options.baseFile
-        val range = options.range
-        val (endpoint, legacy) = when {
-            baseFile != null -> "workspaceFiles/readRelated" to JsonObject(
-                fileArgs(sessionId, baseFile) + ("relativePath" to JsonPrimitive(path)),
+    ): RpcResult<WorkspaceFileContent> = unaryWith(
+        "workspaceFiles/readBytes",
+        buildJsonObject {
+            put(
+                "args",
+                JsonObject(
+                    fileArgs(sessionId, path) +
+                        ("options" to encodeToJsonElement(WorkspaceByteReadOptions.serializer(), options)),
+                ),
             )
-            range == null -> "workspaceFiles/readAll" to fileArgs(sessionId, path)
-            else -> "workspaceFiles/readBytes" to JsonObject(
-                fileArgs(sessionId, path) + ("range" to encodeToJsonElement(WorkspaceByteRange.serializer(), range)),
-            )
-        }
-        return unaryWith(endpoint, buildJsonObject { put("args", legacy) }, ::fileContentOf)
-    }
+        },
+        ::fileContentOf,
+    )
 
     /** A `readBytes` value from either host: the bytes from their part, or from base64 `data`. */
     private fun fileContentOf(value: JsonElement, attachments: Map<List<String>, ByteArray>): WorkspaceFileContent {
