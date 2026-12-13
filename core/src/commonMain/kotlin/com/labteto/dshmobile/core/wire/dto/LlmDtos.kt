@@ -102,7 +102,6 @@ data class LlmConfigurableProvider(
     @SerialName("settingsNs") val settingsNs: String,
     /** Path from that namespace's section root to this provider's profile object. */
     @SerialName("settingsPath") val settingsPath: List<String> = emptyList(),
-    @SerialName("active") val active: Boolean = false,
     /** Present when the adapter draws a shipped-vs-declared distinction. */
     @SerialName("declared") val declared: Boolean? = null,
 )
