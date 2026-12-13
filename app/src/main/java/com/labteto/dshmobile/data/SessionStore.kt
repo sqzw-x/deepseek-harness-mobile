@@ -935,6 +935,9 @@ class SessionStore @Inject constructor(
             // so nothing downstream has to know whether they have landed yet.
             launch { refreshAgentPresets() }
             launch { refreshPermissionCatalog() }
+            // Read-only and host-scoped, but the only source for the chat's rewind entry, so it has
+            // to land before a session is opened rather than when the settings section renders.
+            launch { refreshPlugins() }
             // The list is the one read the landing session is chosen from, so it alone is awaited.
             refreshSessions()
             // A reveal outranks both: it names a session the user just tapped through to, which is

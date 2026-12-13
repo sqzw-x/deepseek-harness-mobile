@@ -3,8 +3,12 @@ package com.labteto.dshmobile.ui.screens.main.commands
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.core.session.ConversationSnapshot
 import com.labteto.dshmobile.core.session.UserMessageNode
-import com.labteto.dshmobile.core.wire.dto.CommandDescriptor
-import com.labteto.dshmobile.data.CommandOutcome
+import com.labteto.dshmobile.core.wire.RpcResult
+import com.labteto.dshmobile.core.wire.dto.PluginFiberPhase
+import com.labteto.dshmobile.core.wire.dto.PluginInventorySnapshot
+import com.labteto.dshmobile.core.wire.dto.RewindCandidate
+import com.labteto.dshmobile.core.wire.dto.RewindModes
+import com.labteto.dshmobile.core.wire.dto.RewindPreview
 import com.labteto.dshmobile.ui.screens.main.technicalDisplay
 import java.text.DateFormat
 import java.util.Date
@@ -13,26 +17,30 @@ import kotlinx.coroutines.CancellationException
 /**
  * The phone's port of `dsh-rewind-plugin/lib/client.js`'s picker.
  *
- * The web flow is: run the hidden `/rewind __candidates` subcommand, parse its text, list the
- * messages, and on pick offer *conversation only* / *conversation and code* — the second one
- * previewed through `/rewind preview @seq both`, and confirmed against the files it would restore
- * or delete before anything is touched. The actual rewind is always sent as
- * `/rewind @<seq> <mode>`; a bare `/rewind` is never submitted from the UI.
+ * The plugin used to ship a host command for this. From release 0.28 it registers plain HTTP
+ * routes instead — `/api/dsh-rewind/candidates`, `.../v1/preview`, `.../v1/commit` — and the host's
+ * command catalog no longer names it, so the picker is gated on the plugin being mounted and talks
+ * to those routes directly.
  *
- * Text formats are the plugin's own and private to it; this mirrors its parsers byte for byte:
- * candidates are `candidates=N` then `seq\ttime\tpreview` lines; the preview impact list is
- * `restore:<path>` / `delete:<path>` lines.
+ * The flow is the web popover's: list the messages, and on a pick offer *conversation only* /
+ * *conversation and code*. The second one is previewed and confirmed against the files it would
+ * restore or delete before anything is touched. A preview also returns the head it was computed
+ * on, and the commit echoes it back: a conversation that moved in between is refused rather than
+ * cut at a head the reader never saw.
  */
 object RewindDecoration : CommandDecoration {
     override val names = setOf("rewind", "undo")
 
     /**
-     * The plugin's catalog: `rewind` beside `snapshot-auto-cleanup`, which `dsh-rewind-plugin` has
-     * registered with it since 0.5 at least. Plenty of other plugins name a command `rewind` or
-     * `undo` without speaking this one's grammar, and their bare invocation is theirs to keep.
+     * The module whose routes answer this port. Upstream a decoration arrives with its plugin's own
+     * client bundle, so it never exists without the plugin; a port built into the app recognises
+     * the plugin from the host's inventory instead. A failed fiber is asked for nothing: every pick
+     * would error, so the picker is not offered at all.
      */
-    override fun recognizes(catalog: List<CommandDescriptor>): Boolean =
-        catalog.any { it.name == "rewind" } && catalog.any { it.name == CLEANUP_COMMAND }
+    override fun recognizes(plugins: PluginInventorySnapshot?): Boolean =
+        plugins?.entries?.any {
+            it.moduleName == PLUGIN_MODULE && it.enabled && it.fiberPhase != PluginFiberPhase.FAILED
+        } == true
 
     /**
      * Always, on this client. Upstream offers the picker only while the browser's chat holds a
@@ -53,19 +61,17 @@ object RewindDecoration : CommandDecoration {
         empty = res(R.string.rewind_no_candidates),
     )
 
-    data class Candidate(val seq: Long, val time: Long, val preview: String) {
-        fun option() = SelectOption(
-            id = seq.toString(),
-            label = if (preview.isBlank()) res(R.string.rewind_no_text) else preview.ui(),
-            badge = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time)),
-        )
-    }
+    private fun RewindCandidate.option() = SelectOption(
+        id = seq.toString(),
+        label = if (preview.isBlank()) res(R.string.rewind_no_text) else preview.ui(),
+        badge = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time)),
+    )
 
-    private suspend fun candidates(ctx: CommandContext): List<Candidate> {
-        val outcome = ctx.run("/rewind __candidates")
-        outcome.failure()?.let { throw CommandUiException(it) }
-        return parseCandidates((outcome as CommandOutcome.Ok).text.orEmpty())
-    }
+    private suspend fun candidates(ctx: CommandContext): List<RewindCandidate> =
+        when (val result = ctx.rewindCandidates()) {
+            is RpcResult.Ok -> result.value.candidates
+            is RpcResult.Err -> throw CommandUiException(result.error.message.ui())
+        }
 
     /**
      * The flow for one message picked outside the sheet, by holding its bubble: it starts at the
@@ -80,32 +86,6 @@ object RewindDecoration : CommandDecoration {
             else preview.lineSequence().joinToString(" ").take(PREVIEW_CHARS).ui(),
         )
 
-    /** Port of `rewindCandidatesFromHostText`. */
-    fun parseCandidates(text: String): List<Candidate> {
-        if (!text.startsWith(CANDIDATE_LIST_HEADER)) return emptyList()
-        return text.lineSequence().drop(1).mapNotNull { line ->
-            if (line.isEmpty()) return@mapNotNull null
-            val parts = line.split('\t')
-            if (parts.size != 3) return@mapNotNull null
-            val seq = parts[0].toLongOrNull() ?: return@mapNotNull null
-            val time = parts[1].toDoubleOrNull()?.toLong() ?: return@mapNotNull null
-            Candidate(seq, time, parts[2])
-        }.toList()
-    }
-
-    /** Port of `parseImpactList`. */
-    fun parseImpact(text: String): Pair<List<String>, List<String>> {
-        val restores = mutableListOf<String>()
-        val deletes = mutableListOf<String>()
-        for (line in text.lines()) {
-            when {
-                line.startsWith("restore:") -> restores.add(line.removePrefix("restore:"))
-                line.startsWith("delete:") -> deletes.add(line.removePrefix("delete:"))
-            }
-        }
-        return restores to deletes
-    }
-
     /**
      * Step two: chat-only, or chat and files. The impact of the file restore is fetched while the
      * step is open, exactly as the web popover does, so the "both" row is offered only when there
@@ -113,41 +93,53 @@ object RewindDecoration : CommandDecoration {
      */
     private fun modeStep(ctx: CommandContext, seq: Long, label: UiText): SelectStep {
         val title = res(R.string.rewind_to, label)
-        val chat = SelectOption(MODE_CHAT, res(R.string.rewind_mode_chat), res(R.string.rewind_mode_chat_hint))
+        val chat = SelectOption(MODE_CONVERSATION, res(R.string.rewind_mode_chat), res(R.string.rewind_mode_chat_hint))
         val checking = SelectOption(MODE_BOTH, res(R.string.rewind_mode_both), res(R.string.rewind_checking), enabled = false)
+        // The preview the confirmation was built from. A pick that arrives before the sheet's own
+        // load finishes fetches one here, so a commit always has the head it has to echo back.
+        var previewed: RewindPreview? = null
+        suspend fun preview(): RewindPreview = previewed ?: when (val result = ctx.rewindPreview(seq)) {
+            is RpcResult.Ok -> result.value.also { previewed = it }
+            is RpcResult.Err -> throw CommandUiException(result.error.message.ui())
+        }
         val chatOnly: suspend (SelectOption) -> SelectStep? = { option ->
-            if (option.id == MODE_CHAT) rewind(ctx, seq, MODE_CHAT) else null
+            if (option.id == MODE_CONVERSATION) rewind(ctx, seq, preview(), MODE_CONVERSATION) else null
         }
         return SelectStep(
             title = title,
             options = listOf(chat, checking),
             onSelect = chatOnly,
             load = {
-                val impact = try {
-                    ctx.run("/rewind preview @$seq both")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    CommandOutcome.Failed(e.message ?: e.toString())
-                }
-                val failure = impact.failure()
-                val (restores, deletes) = parseImpact((impact as? CommandOutcome.Ok)?.text.orEmpty())
-                when {
-                    failure != null ->
-                        SelectStep(title, listOf(chat), res(R.string.rewind_impact_failed, failure), onSelect = chatOnly)
-                    restores.isEmpty() && deletes.isEmpty() ->
+                try {
+                    val files = preview().files
+                    val restores = files?.changes?.filter { it.action == ACTION_RESTORE }?.map { it.path }.orEmpty()
+                    val deletes = files?.changes?.filter { it.action == ACTION_DELETE }?.map { it.path }.orEmpty()
+                    if (restores.isEmpty() && deletes.isEmpty()) {
                         SelectStep(title, listOf(chat), res(R.string.rewind_no_changes), onSelect = chatOnly)
-                    else -> {
-                        val impactList = UiText.Lines(
+                    } else {
+                        val impact = UiText.Lines(
                             restores.map { res(R.string.rewind_impact_restore, technicalDisplay(it)) } +
                                 deletes.map { res(R.string.rewind_impact_delete, technicalDisplay(it)) },
                         )
                         val both = SelectOption(MODE_BOTH, res(R.string.rewind_mode_both), res(R.string.rewind_mode_both_hint))
                         fun modes(): SelectStep = SelectStep(title, listOf(chat, both), onSelect = { option ->
-                            if (option.id == MODE_BOTH) confirmStep(ctx, seq, title, impactList, back = ::modes) else chatOnly(option)
+                            if (option.id == MODE_BOTH) {
+                                confirmStep(
+                                    title = title,
+                                    impact = impact,
+                                    back = ::modes,
+                                    commit = { rewind(ctx, seq, preview(), MODE_BOTH) },
+                                )
+                            } else {
+                                chatOnly(option)
+                            }
                         })
                         modes()
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    SelectStep(title, listOf(chat), res(R.string.rewind_impact_failed, e.message ?: e.toString()), onSelect = chatOnly)
                 }
             },
         )
@@ -158,42 +150,58 @@ object RewindDecoration : CommandDecoration {
      * popover asks the same — a file restore deletes and overwrites workspace files, and on a phone
      * the row for it sits right under the conversation-only one.
      */
-    private fun confirmStep(ctx: CommandContext, seq: Long, title: UiText, impact: UiText, back: () -> SelectStep): SelectStep {
+    private fun confirmStep(
+        title: UiText,
+        impact: UiText,
+        back: () -> SelectStep,
+        commit: suspend () -> SelectStep?,
+    ): SelectStep {
         val confirm = SelectOption(CONFIRM, res(R.string.rewind_confirm), res(R.string.rewind_mode_both_hint))
         val goBack = SelectOption(BACK, res(R.string.common_back))
         return SelectStep(title, listOf(confirm, goBack), impact, onSelect = { option ->
-            if (option.id == CONFIRM) rewind(ctx, seq, MODE_BOTH) else back()
+            if (option.id == CONFIRM) commit() else back()
         })
     }
 
     /**
      * Run the rewind, then do what upstream does after one: put the withdrawn message back in the
-     * composer so it can be edited and resent. That is the message's whole text — the candidate list
-     * only previews it, cut to 80 characters with its line breaks folded — and only into an empty
-     * composer. A message outside the loaded history is left alone, as upstream leaves one outside
-     * its chat.
+     * composer so it can be edited and resent. A commit the plugin refuses throws, and the sheet
+     * shows why.
      */
-    private suspend fun rewind(ctx: CommandContext, seq: Long, mode: String): SelectStep? {
-        ctx.run("/rewind @$seq $mode").failure()?.let { throw CommandUiException(it) }
-        val message = ctx.conversation?.nodes?.firstOrNull { it.seq == seq } as? UserMessageNode
-        val text = message?.blocks?.filter { it.kind == "text" }?.joinToString("") { it.text.orEmpty() }
-        if (!text.isNullOrEmpty() && ctx.draft.isBlank()) ctx.setDraft(text)
+    private suspend fun rewind(ctx: CommandContext, seq: Long, preview: RewindPreview, mode: String): SelectStep? {
+        when (val result = ctx.rewindCommit(seq, preview.headSeq, mode)) {
+            is RpcResult.Ok -> {
+                val files = result.value.files
+                // The conversation half may have gone through; the files half reports its own
+                // refusal (most often `head-changed`) where the reader can see it.
+                if (files != null && !files.applied) throw CommandUiException((files.reason ?: REWIND_REFUSED).ui())
+            }
+            is RpcResult.Err -> throw CommandUiException(result.error.message.ui())
+        }
+        fillComposer(ctx, seq, preview.withdraw?.text.orEmpty())
         return null
     }
 
-    /** What went wrong with a command line, or null when the host ran it. */
-    private fun CommandOutcome.failure(): UiText? = when (this) {
-        is CommandOutcome.Ok -> null
-        is CommandOutcome.Failed -> message.ui()
-        is CommandOutcome.Unknown -> res(R.string.err_command_unknown, line)
+    /**
+     * Put the withdrawn message back in the composer: the preview carries its whole text, and the
+     * loaded page is the fallback for a message outside it. Only into an empty composer, as
+     * upstream leaves alone one the reader has started.
+     */
+    private fun fillComposer(ctx: CommandContext, seq: Long, withdrawn: String) {
+        val local = (ctx.conversation?.nodes?.firstOrNull { it.seq == seq } as? UserMessageNode)
+            ?.blocks?.filter { it.kind == "text" }?.joinToString("") { it.text.orEmpty() }
+        val text = withdrawn.ifBlank { local.orEmpty() }
+        if (text.isNotBlank() && ctx.draft.isBlank()) ctx.setDraft(text)
     }
 
     /** The plugin's own preview length, so a held message's title reads like a listed one's. */
     private const val PREVIEW_CHARS = 80
-    private const val CANDIDATE_LIST_HEADER = "candidates="
-    private const val CLEANUP_COMMAND = "snapshot-auto-cleanup"
-    private const val MODE_CHAT = "chat"
-    private const val MODE_BOTH = "both"
+    private const val PLUGIN_MODULE = "dsh-rewind-plugin"
+    private const val ACTION_RESTORE = "restore"
+    private const val ACTION_DELETE = "delete"
+    private const val MODE_CONVERSATION = RewindModes.CONVERSATION
+    private const val MODE_BOTH = RewindModes.BOTH
     private const val CONFIRM = "confirm"
     private const val BACK = "back"
+    private const val REWIND_REFUSED = "rewind-refused"
 }

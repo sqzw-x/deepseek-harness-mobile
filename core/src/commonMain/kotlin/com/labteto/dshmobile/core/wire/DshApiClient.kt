@@ -24,6 +24,9 @@ import com.labteto.dshmobile.core.wire.dto.PluginInventorySnapshot
 import com.labteto.dshmobile.core.wire.dto.REMOTE_EVENT_RESULT_ENDPOINT
 import com.labteto.dshmobile.core.wire.dto.RemoteEventOutcome
 import com.labteto.dshmobile.core.wire.dto.RemoteEventResult
+import com.labteto.dshmobile.core.wire.dto.RewindCandidates
+import com.labteto.dshmobile.core.wire.dto.RewindCommit
+import com.labteto.dshmobile.core.wire.dto.RewindPreview
 import com.labteto.dshmobile.core.wire.dto.LegacySessionAttachmentRequest
 import com.labteto.dshmobile.core.wire.dto.SessionAttachmentRequest
 import com.labteto.dshmobile.core.wire.dto.SessionAttachmentValue
@@ -80,6 +83,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -134,6 +138,79 @@ class DshApiClient(
 
     suspend fun accountBalance(client: AccountUiMetadata): RpcResult<AccountWallet?> =
         call("account/getBalance", args { put("client", encodeToJsonElement(AccountUiMetadata.serializer(), client)) })
+
+    // ------------------------------------------------------------------ rewind plugin
+
+    /**
+     * The `dsh-rewind-plugin` routes. These are not RPC methods: the plugin mounts plain JSON
+     * handlers under `/api/dsh-rewind` and answers `{ok: true, value}` or
+     * `{ok: false, error: {code, message}}`, so [unary]'s envelope does not apply. The plugin also
+     * versions the payload itself through `health.contract`, so a route that changes shape is
+     * expected to change here too.
+     */
+    suspend fun rewindCandidates(sessionId: String): RpcResult<RewindCandidates> =
+        rewindRoute(
+            path = "/api/dsh-rewind/candidates",
+            body = buildJsonObject { put("sessionId", JsonPrimitive(sessionId)) },
+            value = RewindCandidates.serializer(),
+        )
+
+    /** What a rewind to [seq] would withdraw, and the head a commit has to echo back. */
+    suspend fun rewindPreview(sessionId: String, seq: Long): RpcResult<RewindPreview> =
+        rewindRoute(
+            path = "/api/dsh-rewind/v1/preview",
+            body = buildJsonObject {
+                put("sessionId", JsonPrimitive(sessionId))
+                put("seq", JsonPrimitive(seq))
+            },
+            value = RewindPreview.serializer(),
+        )
+
+    /**
+     * Apply a rewind. [mode] is one of [RewindModes]; [headSeq] is the guard [rewindPreview]
+     * returned, so a conversation that moved in the meantime is refused (`head-changed`) rather
+     * than cut at a head the caller never saw.
+     */
+    suspend fun rewindCommit(
+        sessionId: String,
+        seq: Long,
+        headSeq: Long,
+        mode: String,
+    ): RpcResult<RewindCommit> =
+        rewindRoute(
+            path = "/api/dsh-rewind/v1/commit",
+            body = buildJsonObject {
+                put("sessionId", JsonPrimitive(sessionId))
+                put("seq", JsonPrimitive(seq))
+                put("headSeq", JsonPrimitive(headSeq))
+                put("mode", JsonPrimitive(mode))
+            },
+            value = RewindCommit.serializer(),
+        )
+
+    /** POST one plugin route and unwrap its `{ok, value, error}` body. */
+    private suspend fun <T> rewindRoute(path: String, body: JsonObject, value: KSerializer<T>): RpcResult<T> =
+        try {
+            val response = transport.post(path, body.toString())
+            val answer = WireJson.parseToJsonElement(response.body).jsonObject
+            if (answer["ok"]?.jsonPrimitive?.booleanOrNull != true) {
+                val error = answer["error"]?.jsonObject
+                RpcResult.Err(
+                    RpcError(
+                        code = error?.get("code")?.jsonPrimitive?.contentOrNull ?: "internal",
+                        message = error?.get("message")?.jsonPrimitive?.contentOrNull ?: "rewind refused",
+                    ),
+                )
+            } else {
+                RpcResult.Ok(decodeFromJsonElement(value, answer.getValue("value")))
+            }
+        } catch (e: RpcTransportException) {
+            RpcResult.Err(transportError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RpcResult.Err(notAHarness("rewind response decode failed: ${e.message}"))
+        }
 
     // ------------------------------------------------------------------ unary machinery
 

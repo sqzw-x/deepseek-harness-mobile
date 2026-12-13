@@ -43,13 +43,13 @@ Details while sessions, chat and questions worked. Retaining the other fallbacks
 does not establish a fresh test result for every older host; see
 [0.13.0 validation](VALIDATION-0.13.0.md).
 
-0.14.0 sends nothing new to the harness. Its rewind picker runs the dsh-rewind plugin's own
-`/rewind` subcommands and reads their text output, so it depends on that plugin rather than on
-the harness. It turns on only when the session's command catalog lists `rewind` next to the
-plugin's `snapshot-auto-cleanup`. The output formats were checked against dsh-rewind-plugin
-0.15.0-beta.1 and 0.15.1. The contributor drove the first version on a device against harness
-0.2.0-rc.1 with 0.15.0-beta.1, and the review fixes were tested on an emulator against a scripted
-host.
+The rewind picker is the dsh-rewind plugin's own UI ported, so it needs that plugin rather than
+the harness. From plugin 0.28 the picker reads the plugin's private HTTP routes —
+`/api/dsh-rewind/candidates`, `.../v1/preview`, `.../v1/commit` — and commits with the `headSeq`
+its preview returned, so a conversation that moved meanwhile is refused instead of cut. The plugin
+registers no host command for this, so the picker turns on when the host's plugin inventory lists
+`dsh-rewind-plugin` mounted, not when the command catalog lists it. Checked against plugin 0.28.0
+on harness 0.3.0-rc.1.
 
 0.15.0 sends nothing new to the harness either. Before a preview offers open-on-host, it asks
 `session/canOpenWorkspacePath`, which connection discovery already calls. When a workspace link's

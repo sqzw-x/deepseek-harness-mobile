@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.core.wire.dto.AskUserQuestionAnswer
 import com.labteto.dshmobile.core.wire.dto.AskUserQuestionAnswerItem
 import com.labteto.dshmobile.core.wire.dto.AskUserQuestionOption
+import com.labteto.dshmobile.core.wire.RpcError
 import com.labteto.dshmobile.core.wire.RpcResult
 import com.labteto.dshmobile.core.wire.dto.CommandSubmitAttachment
 import com.labteto.dshmobile.core.wire.dto.ImageLimitsView
@@ -108,6 +109,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import com.labteto.dshmobile.core.session.readImageBounded
 import com.labteto.dshmobile.core.wire.dto.ImageRejection
+import com.labteto.dshmobile.core.wire.dto.RewindCandidates
+import com.labteto.dshmobile.core.wire.dto.RewindCommit
+import com.labteto.dshmobile.core.wire.dto.RewindPreview
 
 /**
  * The chat surface: chrome, transcript or trajectory, the persistent docks, and the composer.
@@ -154,6 +158,7 @@ fun ChatScreen(
     val skills by store.skills.collectAsStateWithLifecycle()
     val commands by store.commands.collectAsStateWithLifecycle()
     val commandsAvailable by store.commandsAvailable.collectAsStateWithLifecycle()
+    val plugins by store.plugins.collectAsStateWithLifecycle()
     val subagents by store.subagents.collectAsStateWithLifecycle()
     val subagentConversation by store.subagentConversation.collectAsStateWithLifecycle()
     val subagentMode by store.subagentMode.collectAsStateWithLifecycle()
@@ -434,6 +439,22 @@ fun ChatScreen(
         override val draft get() = composer.text
         override suspend fun run(line: String) = store.runCommand(line, emptyList(), sessionId, host)
         override fun setDraft(text: String) { composer.text = text; composer.selection = text.length }
+
+        // The rewind plugin's routes, reached through the same API handle everything else here uses.
+        override suspend fun rewindCandidates(): RpcResult<RewindCandidates> =
+            api()?.rewindCandidates(sessionId) ?: offline()
+
+        override suspend fun rewindPreview(seq: Long): RpcResult<RewindPreview> =
+            api()?.rewindPreview(sessionId, seq) ?: offline()
+
+        override suspend fun rewindCommit(seq: Long, headSeq: Long, mode: String): RpcResult<RewindCommit> =
+            api()?.rewindCommit(sessionId, seq, headSeq, mode) ?: offline()
+
+        private fun api() = store.apiForHost(host)
+
+        private fun <T> offline(): RpcResult<T> = RpcResult.Err(
+            RpcError(code = "offline", message = context.getString(R.string.common_offline)),
+        )
     }
 
     /**
@@ -448,7 +469,7 @@ fun ChatScreen(
         if (!trimmed.startsWith("/") || trimmed.any { it.isWhitespace() }) return false
         val name = trimmed.drop(1)
         val decoration = CommandDecorations.forName(name) ?: return false
-        if (commands.none { it.name == name } || !decoration.recognizes(commands)) return false
+        if (!decoration.recognizes(plugins)) return false
         if (!decoration.available(conversation)) return false
         when (val ui = decoration.ui) {
             is CommandUiSpec.PopupSelect -> popup = name to ui
@@ -706,7 +727,7 @@ fun ChatScreen(
                 // the message a running turn is answering is not something to offer from a hold.
                 onRewindTo = if (
                     currentSessionId != null && conversation?.running != true &&
-                    commandsAvailable && RewindDecoration.recognizes(commands)
+                    commandsAvailable && RewindDecoration.recognizes(plugins)
                 ) {
                     { seq, preview -> rewindFrom = seq to preview }
                 } else {

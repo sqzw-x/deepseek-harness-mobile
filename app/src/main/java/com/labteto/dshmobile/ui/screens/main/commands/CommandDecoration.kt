@@ -1,7 +1,11 @@
 package com.labteto.dshmobile.ui.screens.main.commands
 
 import com.labteto.dshmobile.core.session.ConversationSnapshot
-import com.labteto.dshmobile.core.wire.dto.CommandDescriptor
+import com.labteto.dshmobile.core.wire.RpcResult
+import com.labteto.dshmobile.core.wire.dto.PluginInventorySnapshot
+import com.labteto.dshmobile.core.wire.dto.RewindCandidates
+import com.labteto.dshmobile.core.wire.dto.RewindCommit
+import com.labteto.dshmobile.core.wire.dto.RewindPreview
 import com.labteto.dshmobile.data.CommandOutcome
 
 /**
@@ -14,20 +18,22 @@ import com.labteto.dshmobile.data.CommandOutcome
  * the same shape. The shell — the option sheet, loading, failure/retry, search — is shared; the
  * decoration only says *what* to list and *what* a pick means.
  *
- * Keyed by the host command's name, exactly as upstream: a decoration for `rewind` fires when the
- * composer submits `/rewind` bare, whether typed or picked from the `/` menu.
+ * Upstream a decoration is keyed by the host command's name and fires when the composer submits
+ * that command bare. A plugin that registers routes rather than a command — `dsh-rewind-plugin`
+ * since 0.28 — keeps its names here so typing one still opens its UI, and nothing is left to the
+ * host, which would answer that it has no such command.
  */
 interface CommandDecoration {
     /** The host command names this decorates (without the slash). `rewind` also claims `undo`. */
     val names: Set<String>
 
     /**
-     * Whether [catalog], the session's `commands/list`, comes from the plugin this decoration
-     * ports. Upstream a decoration is registered by its plugin's own client bundle, so it never
-     * exists without that plugin. A port built into the app has to recognise the plugin from the
-     * catalog instead, or it would take over another plugin's command of the same name.
+     * Whether the plugin this decoration ports is installed, enabled and mounted. Upstream a
+     * decoration is registered by its plugin's own client bundle, so it never exists without that
+     * plugin. A port built into the app has to recognise the plugin from the host's inventory
+     * instead, or it would take over a command of the same name from another plugin.
      */
-    fun recognizes(catalog: List<CommandDescriptor>): Boolean
+    fun recognizes(plugins: PluginInventorySnapshot?): Boolean
 
     /** Whether the bare invocation gets this UI right now; false falls through to the host. */
     fun available(conversation: ConversationSnapshot?): Boolean
@@ -48,6 +54,18 @@ interface CommandContext {
 
     /** Put text into the composer, replacing the draft. */
     fun setDraft(text: String)
+
+    /**
+     * The rewind plugin's own HTTP contract. It registers no host command, so a decoration talks to
+     * its routes rather than running command lines.
+     */
+    suspend fun rewindCandidates(): RpcResult<RewindCandidates>
+
+    /** What a rewind to `seq` would withdraw, and the head a commit has to echo back. */
+    suspend fun rewindPreview(seq: Long): RpcResult<RewindPreview>
+
+    /** Apply a rewind; `headSeq` is the guard [rewindPreview] returned. */
+    suspend fun rewindCommit(seq: Long, headSeq: Long, mode: String): RpcResult<RewindCommit>
 }
 
 sealed interface CommandUiSpec {
