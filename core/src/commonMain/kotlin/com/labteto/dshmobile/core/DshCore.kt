@@ -27,8 +27,11 @@ object DshCore {
      *
      * 0.2.1-rc.2 is the first baseline this client *writes into* a stream: the terminal moved from
      * `terminal/write` and `terminal/resize` calls onto the uplink of one `terminal/attach` stream.
-     * Hosts before 0.2.1-alpha.3 still get the follow-and-call terminal.
+     *
+     * 0.3.0 renamed the reachability probe, the model catalog and the desktop-file calls, dropped
+     * `subagents/list` in favour of the `subagentCatalog` projection, and deleted the unary terminal
+     * writes; the mux frames, session events and projection keys this client folds are unchanged.
      */
-    const val PROTOCOL_BASELINE = "0.2.1-rc.2"
+    const val PROTOCOL_BASELINE = "0.3.0-rc.1"
     const val PROTOCOL_COMMIT = "687f282e8625c6b8d11ff58211a90524be2e4317"
 }
