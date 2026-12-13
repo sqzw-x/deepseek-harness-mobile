@@ -447,8 +447,15 @@ fun ChatScreen(
         override suspend fun rewindPreview(seq: Long): RpcResult<RewindPreview> =
             api()?.rewindPreview(sessionId, seq) ?: offline()
 
-        override suspend fun rewindCommit(seq: Long, headSeq: Long, mode: String): RpcResult<RewindCommit> =
-            api()?.rewindCommit(sessionId, seq, headSeq, mode) ?: offline()
+        // A conversation rewind removes the log after the target, and this client only ever folds
+        // increments onto the window it loaded: without re-opening, every withdrawn message would
+        // stay on screen and the rewind would look like it did nothing. Re-opening replaces the
+        // window with the host's snapshot, exactly as a session switch does.
+        override suspend fun rewindCommit(seq: Long, headSeq: Long, mode: String): RpcResult<RewindCommit> {
+            val result = api()?.rewindCommit(sessionId, seq, headSeq, mode) ?: return offline()
+            if (result is RpcResult.Ok && result.value.conversation?.rewound == true) store.openSession(sessionId)
+            return result
+        }
 
         private fun api() = store.apiForHost(host)
 
