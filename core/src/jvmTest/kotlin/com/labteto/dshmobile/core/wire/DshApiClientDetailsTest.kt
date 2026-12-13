@@ -50,7 +50,7 @@ class DshApiClientDetailsTest {
      * `host.describe` used to play that role and no longer exists.
      */
     private suspend fun probe(transport: RpcTransport) =
-        client(transport).sessionCanOpenWorkspacePath()
+        client(transport).desktopCanOpen()
 
     private suspend fun failureOf(transport: RpcTransport): TransportFailure? =
         when (val r = probe(transport)) {

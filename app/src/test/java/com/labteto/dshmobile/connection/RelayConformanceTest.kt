@@ -104,13 +104,13 @@ class RelayConformanceTest {
         // 4. Unauthenticated, the relay refuses before the harness is ever reached — and with 403,
         //    never 401, which is what this client's whole diagnosis rests on.
         val anonymous = clientFor(origin, authorization = null)
-        val refused = (anonymous.sessionCanOpenWorkspacePath() as RpcResult.Err).error
+        val refused = (anonymous.desktopCanOpen() as RpcResult.Err).error
         assertEquals(TransportFailure.TRUST_FENCE, TransportFailures.of(refused))
         assertEquals(403, TransportFailures.statusOf(refused))
 
         // 5. With the bearer, the unary call reaches the harness behind the proxy.
         val authorized = clientFor(origin, "Bearer $token")
-        assertTrue(authorized.sessionCanOpenWorkspacePath() is RpcResult.Ok)
+        assertTrue(authorized.desktopCanOpen() is RpcResult.Ok)
 
         // 6. And both downlinks upgrade — the half that costs a whole connection generation when
         //    the header is missing, because the loop opens them together on a 3000ms budget.

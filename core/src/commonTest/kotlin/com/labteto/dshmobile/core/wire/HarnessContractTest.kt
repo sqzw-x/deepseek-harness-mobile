@@ -73,7 +73,7 @@ class HarnessContractTest {
     @Test
     fun aHarnessAnswersTheReachabilityProbe() = test { client ->
         val api = DshApiClient(client.rpc(rig.plainUrl))
-        assertEquals(RpcResult.Ok(true), api.sessionCanOpenWorkspacePath())
+        assertEquals(RpcResult.Ok(true), api.desktopCanOpen())
     }
 
     @Test
@@ -198,14 +198,14 @@ class HarnessContractTest {
 
     @Test
     fun aClosedPortIsRefused() = test { client ->
-        val result = DshApiClient(client.rpc(rig.deadUrl)).sessionCanOpenWorkspacePath()
+        val result = DshApiClient(client.rpc(rig.deadUrl)).desktopCanOpen()
         val error = (result as? RpcResult.Err)?.error ?: fail("expected a failure, got $result")
         assertEquals(TransportFailure.REFUSED, TransportFailures.of(error), error.message)
     }
 
     @Test
     fun aNameThatDoesNotResolveIsADnsFailure() = test { client ->
-        val result = DshApiClient(client.rpc("http://no-such-host.invalid:3181")).sessionCanOpenWorkspacePath()
+        val result = DshApiClient(client.rpc("http://no-such-host.invalid:3181")).desktopCanOpen()
         val error = (result as? RpcResult.Err)?.error ?: fail("expected a failure, got $result")
         assertEquals(TransportFailure.DNS, TransportFailures.of(error), error.message)
     }
@@ -354,7 +354,7 @@ class HarnessContractTest {
     @Test
     fun aHarnessWithASessionAnswers401UntilTheTokenIsExchanged() = test { client ->
         val api = DshApiClient(client.rpc(rig.sessionUrl))
-        val error = (api.sessionCanOpenWorkspacePath() as? RpcResult.Err)?.error ?: fail("expected 401")
+        val error = (api.desktopCanOpen() as? RpcResult.Err)?.error ?: fail("expected 401")
         assertEquals(TransportFailure.UNAUTHENTICATED, TransportFailures.of(error), error.message)
     }
 
@@ -370,7 +370,7 @@ class HarnessContractTest {
     @Test
     fun theCookieSignsTheUnaryCallsIn() = test { client ->
         val api = DshApiClient(client.rpc(rig.sessionUrl, cookie = ContractFixtures.SESSION_COOKIE))
-        assertEquals(RpcResult.Ok(true), api.sessionCanOpenWorkspacePath())
+        assertEquals(RpcResult.Ok(true), api.desktopCanOpen())
     }
 
     // ------------------------------------------------------------------ the mux socket

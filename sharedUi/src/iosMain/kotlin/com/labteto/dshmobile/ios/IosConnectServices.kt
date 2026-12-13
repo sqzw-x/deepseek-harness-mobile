@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
  * Darwin HTTP client for probes and sign-in, the Darwin mux socket for the live connection,
  * NSUserDefaults and the Keychain for what is remembered (IosConnectStore.kt, IosKeychain.kt).
  *
- * They are the same sequences the Android adapters run over OkHttp: one unary `session/canOpenWorkspacePath`
+ * They are the same sequences the Android adapters run over OkHttp: one unary `desktopFiles/canOpen`
  * call decides what answered, then `ConnectionLoop` opens the mux and reads the ready frame.
  */
 
@@ -81,7 +81,7 @@ internal class IosConnectNetwork(
         (probeOutcome(host, port, timeouts, config = config) as? ProbeOutcome.Reachable)?.description
 
     /**
-     * One unary call, `session/canOpenWorkspacePath`, which is what the Android probe asks too: no arguments, served
+     * One unary call, `desktopFiles/canOpen`, which is what the Android probe asks too: no arguments, served
      * by every harness, and its failures arrive classified (refused, timeout, DNS, 403 for the `Host` fence, 401 for
      * no browser session, not a harness, TLS). [preflight] is Android's raw-socket check that separates a drop from a
      * refusal; `NSURLSession` reports the two apart by itself, so it is not made here.
@@ -121,7 +121,7 @@ internal class IosConnectNetwork(
             } catch (e: IllegalArgumentException) {
                 return ProbeOutcome.Other(e.message ?: "not an address")
             }
-            return when (val result = api.sessionCanOpenWorkspacePath()) {
+            return when (val result = api.desktopCanOpen()) {
                 is RpcResult.Ok -> ProbeOutcome.Reachable(if (config == null) null else describeHome(api))
                 is RpcResult.Err -> probeOutcomeOf(TransportFailures.of(result.error), relay = relay, detail = result.error.message)
             }

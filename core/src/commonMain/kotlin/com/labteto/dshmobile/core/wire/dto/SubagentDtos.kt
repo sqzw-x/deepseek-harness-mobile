@@ -204,13 +204,6 @@ fun subagentEntriesFromCatalog(value: JsonElement?, running: (String) -> Boolean
 fun subagentModeOf(value: JsonElement?): String? =
     ((value as? JsonObject)?.get("mode") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
-/** Complete direct-child catalog plus the delivery-time parent availability hint. */
-@Serializable
-data class SubagentCatalog(
-    @SerialName("entries") val entries: List<SubagentListEntry> = emptyList(),
-    @SerialName("parentAvailable") val parentAvailable: Boolean,
-)
-
 /** Durable parent/child address that selects subagent transport in the client. */
 @Serializable
 data class SubagentAddress(

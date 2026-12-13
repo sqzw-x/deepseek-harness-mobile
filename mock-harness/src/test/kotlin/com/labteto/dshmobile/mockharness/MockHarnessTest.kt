@@ -56,8 +56,8 @@ class MockHarnessTest {
         // Session Controller method, and what it proves is only that the endpoint speaks the
         // protocol — the host facts come from the ready frame instead.
         val response = post(
-            "/api/session/canOpenWorkspacePath",
-            envelope("session/canOpenWorkspacePath"),
+            "/api/desktopFiles/canOpen",
+            envelope("desktopFiles/canOpen"),
         )
         assertEquals(200, response.statusCode())
         val body = Json.parseToJsonElement(response.body()).jsonObject

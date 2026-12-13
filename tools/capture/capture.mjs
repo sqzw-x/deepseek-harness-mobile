@@ -228,8 +228,8 @@ async function main() {
   await writeCaptured('session.list.json', sessionList.request, sessionList.response);
 
   // 2. The host-generation model catalog. Replaces both session.models and llm.models.
-  const catalog = await postJson('session/modelCatalog', {});
-  console.log(`session/modelCatalog -> HTTP ${catalog.status}`);
+  const catalog = await postJson('models/catalog', {});
+  console.log(`models/catalog -> HTTP ${catalog.status}`);
   await writeCaptured('model.catalog.json', catalog.request, catalog.response);
 
   const okValue = sessionList.response?.result?.ok === true ? sessionList.response.result.value : null;

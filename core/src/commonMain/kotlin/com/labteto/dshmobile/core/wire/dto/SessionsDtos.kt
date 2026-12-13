@@ -476,7 +476,7 @@ data class SessionCancelValue(
 )
 
 /**
- * Value of `session/modelCatalog` — every currently routable model for a host generation.
+ * Value of `models/catalog` — every currently routable model for a host generation.
  *
  * Replaces both `session.models` and `llm.models`. It is not session-specific despite living in
  * the session namespace: the catalog belongs to the host generation, and a per-session current

@@ -55,7 +55,7 @@ class HarnessSessionExchangeTest(private val kind: TransportKind) {
 
     @Test
     fun `without a session the probe call is refused with 401`() = runBlocking {
-        val result = client().sessionCanOpenWorkspacePath()
+        val result = client().desktopCanOpen()
         assertTrue(result is RpcResult.Err)
         assertEquals(TransportFailure.UNAUTHENTICATED, TransportFailures.of((result as RpcResult.Err).error))
     }
@@ -77,7 +77,7 @@ class HarnessSessionExchangeTest(private val kind: TransportKind) {
     @Test
     fun `with the cookie the probe call answers`() = runBlocking {
         val granted = HarnessSession.exchange(baseUrl, "launch-token-test", http) as SessionExchange.Granted
-        assertEquals(RpcResult.Ok(true), client(granted.cookie).sessionCanOpenWorkspacePath())
+        assertEquals(RpcResult.Ok(true), client(granted.cookie).desktopCanOpen())
     }
 
     /** What the start script hands back is the whole line, markers and all — and that is enough. */

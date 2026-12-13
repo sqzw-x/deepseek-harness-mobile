@@ -168,7 +168,7 @@ class MockHarness(
     init {
         // The probe every reachability check makes: no arguments, and every deployment composes
         // the Session Controller that serves it.
-        on("session/canOpenWorkspacePath") { JsonPrimitive(true) }
+        on("desktopFiles/canOpen") { JsonPrimitive(true) }
         // The one thing a host publishes that a probe cannot read from the ready frame: its home. A client that
         // names a host (a Recent card) asks for it with one directory listing, and a harness that does not answer
         // leaves the host reachable with its home unknown, which is a path worth the mock being able to take both ways.

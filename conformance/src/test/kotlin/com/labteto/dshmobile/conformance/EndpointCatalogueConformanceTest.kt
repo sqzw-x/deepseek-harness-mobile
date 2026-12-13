@@ -150,8 +150,8 @@ class EndpointCatalogueConformanceTest {
 
         // Read-only, no arguments: these prove the endpoint is composed and reachable.
         check("session/list", client.api.sessionList())
-        check("session/modelCatalog", client.api.sessionModelCatalog())
-        check("session/canOpenWorkspacePath", client.api.sessionCanOpenWorkspacePath())
+        check("models/catalog", client.api.modelCatalog())
+        check("desktopFiles/canOpen", client.api.desktopCanOpen())
         check("agentPresets/list", client.api.agentPresetList())
         check("permissionPresets/catalog", client.api.permissionCatalog())
         check("pluginInventory/list", client.api.pluginInventoryList())

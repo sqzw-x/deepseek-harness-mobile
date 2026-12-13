@@ -209,7 +209,7 @@ with one exception:
   file, and opens Android's package installer, which asks you before anything
   is installed. Nothing is downloaded unless you tap the button.
 - **Scanning** probes only your own device's IPv4 /24 — with a TCP connect
-  followed by one argument-free `session/canOpenWorkspacePath` call in
+   followed by one argument-free `desktopFiles/canOpen` call in
   local-network mode, or by `/relay/health` in relay mode. Relay mode browses mDNS `_dsh._tcp` first and only sweeps if that
   finds nothing.
 

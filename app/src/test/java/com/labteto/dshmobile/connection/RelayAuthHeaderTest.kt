@@ -54,7 +54,7 @@ class RelayAuthHeaderTest(private val kind: TransportKind) {
 
     @Test
     fun `an authenticated unary call reaches the harness`() = runBlocking {
-        val result = clientWith(token).sessionCanOpenWorkspacePath()
+        val result = clientWith(token).desktopCanOpen()
         assertTrue(result is RpcResult.Ok)
     }
 
@@ -64,7 +64,7 @@ class RelayAuthHeaderTest(private val kind: TransportKind) {
      */
     @Test
     fun `an unauthenticated unary call is refused with the fence marker`() = runBlocking {
-        val result = clientWith(null).sessionCanOpenWorkspacePath()
+        val result = clientWith(null).desktopCanOpen()
         val error = (result as RpcResult.Err).error
         assertEquals(TransportFailure.TRUST_FENCE, TransportFailures.of(error))
         assertEquals(403, TransportFailures.statusOf(error))

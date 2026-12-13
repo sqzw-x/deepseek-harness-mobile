@@ -2463,13 +2463,12 @@ class SessionStore @Inject constructor(
     suspend fun cancelTurn() {
         val sid = currentSessionId.value ?: return
         val api = apiOrNull() ?: return
-        // Stop on a child goes through `subagents/interruptByParent`, not `session/cancel`: the
+        // Stop on a child goes through `subagents/interruptByUser`, not `session/cancel`: the
         // latter resolves the ordinary agent behind the session and is refused for subagent
-        // routing's identity. A child this client cannot continue has nothing to stop.
+        // routing's identity. The call is authorized on the child, so no parent id is claimed.
         val subagent = synchronized(lock) { if (currentId == sid) openSubagent else sessionRows[sid]?.subagent }
         if (subagent != null) {
-            if (!subagent.continuable) return
-            when (val r = api.subagentInterrupt(childSessionId = sid, parentSessionId = subagent.parentSessionId)) {
+            when (val r = api.subagentInterrupt(sid)) {
                 is RpcResult.Ok -> Unit
                 is RpcResult.Err -> setConnectionError(r.error.message)
             }
@@ -2771,35 +2770,19 @@ class SessionStore @Inject constructor(
     /**
      * Bring the open session's subagent list up to date.
      *
-     * From harness 0.1.7 the list is the session's `subagentCatalog` projection, which arrives with
-     * the rest of its projections and is republished on every change; there is nothing to fetch.
-     * A 0.1.6 host publishes no such projection and answers `subagents/list` instead. On 0.1.7 that
-     * call is a 404, which only means the snapshot carrying the catalog has not landed yet.
+     * The list is the session's `subagentCatalog` projection, which arrives with the rest of its
+     * projections and is republished on every change; there is nothing to fetch. Harness 0.3.0
+     * removed the `subagents/list` RPC that older hosts answered, so a session whose projection has
+     * not landed yet stays empty instead of asking.
      */
     suspend fun refreshSubagents() {
         val sid = currentSessionId.value ?: return
-        val hasCatalog = synchronized(lock) {
-            currentId == sid && currentProjections.containsKey(SUBAGENT_CATALOG_PROJECTION)
-        }
-        if (hasCatalog) {
-            synchronized(lock) { publishCatalogSubagentsLocked() }
-            return
-        }
-        val api = apiOrNull() ?: return
-        when (val r = api.subagentList(sid)) {
-            is RpcResult.Ok -> synchronized(lock) {
-                if (currentId == sid && !currentProjections.containsKey(SUBAGENT_CATALOG_PROJECTION)) {
-                    _subagents.value = r.value.entries
-                }
-            }
-            is RpcResult.Err -> if (r.error.code != CAPABILITY_UNAVAILABLE) setConnectionError(r.error.message)
-        }
+        synchronized(lock) { if (currentId == sid) publishCatalogSubagentsLocked() }
     }
 
     suspend fun interruptSubagent(childSessionId: String) {
-        val sid = currentSessionId.value ?: return
         val api = apiOrNull() ?: return
-        when (val r = api.subagentInterrupt(childSessionId = childSessionId, parentSessionId = sid)) {
+        when (val r = api.subagentInterrupt(childSessionId)) {
             is RpcResult.Ok -> Unit
             is RpcResult.Err -> setConnectionError(r.error.message)
         }
@@ -3259,9 +3242,9 @@ class SessionStore @Inject constructor(
 
     private suspend fun loadModels(sessionId: String) {
         val api = apiOrNull() ?: return
-        // Host-scoped now, not session-scoped: `session/modelCatalog` describes the generation's
+        // Host-scoped now, not session-scoped: `models/catalog` describes the generation's
         // routable models, and the session's own current selection comes from its projections.
-        when (val r = api.sessionModelCatalog()) {
+        when (val r = api.modelCatalog()) {
             is RpcResult.Ok -> synchronized(lock) {
                 if (currentId == sessionId) _models.value = r.value
             }
@@ -3393,9 +3376,6 @@ class SessionStore @Inject constructor(
 
         /** [movesInFlight]'s key for a reorder of the workspaces themselves rather than of one's sessions. */
         private const val WORKSPACE_ORDER_KEY = "\u0000workspaces"
-
-        /** Minted by the client from a 404: no route claimed the endpoint. */
-        const val CAPABILITY_UNAVAILABLE = "capability-unavailable"
 
         /** Largest file the base64 Remote fallback will carry; anything bigger needs the route. */
         const val MAX_ENCODED_UPLOAD_BYTES = 20L * 1024 * 1024

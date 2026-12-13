@@ -5,6 +5,7 @@ import com.labteto.dshmobile.core.wire.dto.AgentPresetListValue
 import com.labteto.dshmobile.core.wire.dto.CommandDescriptor
 import com.labteto.dshmobile.core.wire.dto.CommandSubmitAttachment
 import com.labteto.dshmobile.core.wire.dto.CredentialInfo
+import com.labteto.dshmobile.core.wire.dto.DesktopFileOpenRequest
 import com.labteto.dshmobile.core.wire.dto.DirectoryListing
 import com.labteto.dshmobile.core.wire.dto.EncodedFileUploadRequest
 import com.labteto.dshmobile.core.wire.dto.FileUploadValue
@@ -52,7 +53,6 @@ import com.labteto.dshmobile.core.wire.dto.SettingsNamespaceView
 import com.labteto.dshmobile.core.wire.dto.SettingsPathOpView
 import com.labteto.dshmobile.core.wire.dto.SkillListRequest
 import com.labteto.dshmobile.core.wire.dto.SkillListValue
-import com.labteto.dshmobile.core.wire.dto.SubagentCatalog
 import com.labteto.dshmobile.core.wire.dto.SubagentInterruptValue
 import com.labteto.dshmobile.core.wire.dto.SubagentPromptRequest
 import com.labteto.dshmobile.core.wire.dto.SubagentPromptValue
@@ -287,21 +287,19 @@ class DshApiClient(
         }
 
     /**
-     * `session/openWorkspacePath` — open a path with the OS default application.
+     * `desktopFiles/open` — open one host path with the OS default application.
      *
-     * This replaces `host.openPath`, and the session is not decoration: the host resolves a
-     * relative path against that session's workspace and refuses a browser-chosen absolute
-     * target, so there is no longer a way to ask the host to open an arbitrary file.
+     * Harness 0.3.0 moved this out of the session namespace and dropped the session with it: the
+     * caller resolves a workspace-relative path itself and hands the host an absolute target, so
+     * there is no session left to resolve it against. `action = "reveal"` navigates a file manager
+     * instead, and an absent `application` keeps the operating system's default handler.
      */
-    suspend fun sessionOpenWorkspacePath(sessionId: String, path: String): RpcResult<HostOpenPathValue> =
-        callRequest(
-            "session/openWorkspacePath",
-            com.labteto.dshmobile.core.wire.dto.SessionOpenWorkspacePathRequest(sessionId, path),
-        )
+    suspend fun desktopOpenPath(path: String, action: String? = null): RpcResult<HostOpenPathValue> =
+        callRequest("desktopFiles/open", DesktopFileOpenRequest(path, action))
 
-    /** `session/canOpenWorkspacePath` — whether this deployment can reach a native desktop. */
-    suspend fun sessionCanOpenWorkspacePath(): RpcResult<Boolean> =
-        call("session/canOpenWorkspacePath", JsonObject(emptyMap()), Boolean.serializer())
+    /** `desktopFiles/canOpen` — whether this deployment can reach a native desktop. */
+    suspend fun desktopCanOpen(): RpcResult<Boolean> =
+        call("desktopFiles/canOpen", JsonObject(emptyMap()), Boolean.serializer())
 
     // ------------------------------------------------------------------ sessions
 
@@ -337,8 +335,8 @@ class DshApiClient(
     suspend fun sessionPage(request: SessionPageRequest): RpcResult<SessionPage> =
         callRequest("session/page", request)
 
-    /** `session/modelCatalog` — every currently routable model, grouped by provider. */
-    suspend fun sessionModelCatalog(): RpcResult<ModelCatalog> = callEmpty("session/modelCatalog")
+    /** `models/catalog` — every currently routable model, grouped by provider. */
+    suspend fun modelCatalog(): RpcResult<ModelCatalog> = callEmpty("models/catalog")
 
     /** `session/selectModel` — selects the complete model selection for this session. */
     suspend fun sessionSelectModel(request: SessionSelectModelRequest): RpcResult<SessionSelectModelValue> =
@@ -386,41 +384,20 @@ class DshApiClient(
 
     // ------------------------------------------------------------------ subagents
 
-    /**
-     * `subagents/list` — lists direct session-backed children without loading either side.
-     *
-     * Takes the parent id as a bare argument rather than a request object.
-     *
-     * Harness 0.1.7 removed it: membership is the parent's `subagentCatalog` projection, which
-     * arrives with the rest of the session's projections. Kept as the fallback for a 0.1.6 host,
-     * whose projection map has no such key.
-     */
-    suspend fun subagentList(parentSessionId: String): RpcResult<SubagentCatalog> =
-        call("subagents/list", args { put("parentSessionId", JsonPrimitive(parentSessionId)) })
-
     /** `subagents/prompt` — delivers human content to a continuable child's inbox. */
     suspend fun subagentPrompt(request: SubagentPromptRequest): RpcResult<SubagentPromptValue> =
         callRequest("subagents/prompt", request)
 
     /**
-     * `subagents/interruptByParent` — interrupts a live continuable child's current turn.
+     * `subagents/interruptByUser` — stops a child session's current turn.
      *
-     * The parent id is the authority being claimed, not a routing hint: the host refuses the call
-     * when the address does not own the live target.
+     * Harness 0.3.0 dropped the parent-scoped form: the call is authorized on the target Session
+     * itself, so no parent id is claimed and nothing checks one. The host answers `accepted: true`
+     * even for a child that has already finished, so the answer says the cancel was taken, never
+     * that the child went quiet.
      */
-    suspend fun subagentInterrupt(
-        childSessionId: String,
-        parentSessionId: String,
-    ): RpcResult<SubagentInterruptValue> =
-        call(
-            "subagents/interruptByParent",
-            args {
-                put("childSessionId", JsonPrimitive(childSessionId))
-                put("parentSessionId", JsonPrimitive(parentSessionId))
-                // The host declares this discriminator required and accepts only this value.
-                put("mode", JsonPrimitive("continuable"))
-            },
-        )
+    suspend fun subagentInterrupt(childSessionId: String): RpcResult<SubagentInterruptValue> =
+        call("subagents/interruptByUser", args { put("childSessionId", JsonPrimitive(childSessionId)) })
 
     // ------------------------------------------------------------------ workspaces
 

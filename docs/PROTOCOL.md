@@ -436,7 +436,8 @@ projection every session row carries, so a list can learn the mode without
 opening the parent. The literal `"unknown"` is exempt from that check, which is
 how a client opens a child it has only just learned about. Everything written
 into a child goes through `subagents/prompt` (text and images; files are
-refused) and `subagents/interruptByParent` stops it — the `session/*` write
+refused) and `subagents/interruptByUser` stops it — authorized on the child
+itself, so no parent id is claimed — the `session/*` write
 routes belong to the session the reader owns.
 
 **`session/page`** is the unary half, and it **requires** `throughSeq`, which
@@ -572,7 +573,7 @@ so both generations share one apply path.
 | `tokenUsage` | `{uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens}` |
 | `contextPressure` / `contextBreakdown` | context-window occupancy, and what fills it |
 | `imageLimits` | `{maxImageBytes, maxImagesPerMessage, maxMessageImageBytes, maxImagePixels, maxImageDimension, mediaTypes}` — the host's own attachment bounds, all of them enforced before upload; `maxImageDimension` is a per-side cap added in harness 0.1.0-rc.8, and 0.1.1-rc.2 raised every shipped bound (20MB per image, 200MB per message, 64M pixels, 8192px per side). Files have no published bound; the host refuses on upload |
-| `modelSelection` | `{lastUsed, next}` — this session's durable model choice. The catalog lives at `session/modelCatalog` and describes the *host generation*, so the per-session selection lives here. `next` wins when present |
+| `modelSelection` | `{lastUsed, next}` — this session's durable model choice. The catalog lives at `models/catalog` and describes the *host generation*, so the per-session selection lives here. `next` wins when present |
 | `goal`, `todos`, `plan`, `title`, `sessionListMetadata` | the docks and list metadata |
 | `inbox` | `{"next-turn": [UserMessage], "next-step": [UserMessage]}` — the agent's pending input, and the queue dock's source since current master deleted `session/control`'s `queues` map and its `queue` frame. Placement is the client's to derive: next-turn is `queued`, next-step is `steering` from a `user` source and `context` otherwise |
 | `agentPreset` | `string \| null` — the preset this session runs |

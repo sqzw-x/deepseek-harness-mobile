@@ -483,7 +483,7 @@ engine and planner, and every other screen.
 | Port | Android | iOS |
 |---|---|---|
 | `ConnectStore`: remembered harnesses and the Connect settings | `HostsStore` through `AndroidConnectStore` (Preferences DataStore, unchanged) | `UserDefaultsConnectStore`: `NSUserDefaults`, the same `HostConfig` JSON |
-| `ConnectNetwork`: probe, sweep, relay browse, subnet | `DiscoveryEngine` and `MdnsDiscovery` | the Darwin client: one `session/canOpenWorkspacePath` call, classified; no sweep, no browse |
+| `ConnectNetwork`: probe, sweep, relay browse, subnet | `DiscoveryEngine` and `MdnsDiscovery` | the Darwin client: one `desktopFiles/canOpen` call, classified; no sweep, no browse |
 | `ConnectionLink`: the live connection | `ConnectionManager` | `IosConnectionLink`: `ConnectionLoop` over `DarwinMuxSocket` |
 | `HarnessSignIn`: launch token to browser session | `HarnessSessionStore` | `IosHarnessSignIn`: the exchange over `NSURLSession`; the session goes to the **Keychain** |
 | `LoopbackHarness`: the harness on this device | `TermuxLoopbackHarness` | none (`NoLoopbackHarness`) |
@@ -665,7 +665,7 @@ address field takes a bare host, `host:port`, an `http(s)://` URL with a reverse
 the default port is 3080 (the Android app's `parseHostInput`, which is the same code). A connect is the Android app's
 own sequence, over the Darwin client:
 
-1. one unary `session/canOpenWorkspacePath` call, which is what `DiscoveryEngine.probe` asks. Every
+1. one unary `desktopFiles/canOpen` call, which is what `DiscoveryEngine.probe` asks. Every
    harness serves it and its failures arrive classified: refused, timeout, DNS, 403 (the `Host` fence),
    401 (no browser session), not a harness, TLS;
 2. the readiness handshake through `ConnectionLoop`: open `/api/remote.mux`, open `$events`, read `ready`.

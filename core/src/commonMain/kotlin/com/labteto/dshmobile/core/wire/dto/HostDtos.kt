@@ -89,19 +89,21 @@ data class HostCreateDirectoryValue(
 )
 
 /**
- * Named arguments of `session/openWorkspacePath`.
+ * Named arguments of `desktopFiles/open`.
  *
- * This replaces `host.openPath`, and the move is not only a rename: the path is now resolved
- * against the addressed session's workspace before the host opens it, so a caller must name a
- * session rather than handing the host an absolute filesystem target of its choosing.
+ * Harness 0.3.0 dropped the session from this call: the path arrives already resolved to an
+ * absolute host target, so the Session-aware resolution `session/openWorkspacePath` relied on
+ * moved to the caller. `reveal` navigates a file manager instead of opening, and `application`
+ * names a registered handler other than the operating system's default.
  */
 @Serializable
-data class SessionOpenWorkspacePathRequest(
-    @SerialName("sessionId") val sessionId: String,
+data class DesktopFileOpenRequest(
     @SerialName("path") val path: String,
+    @SerialName("action") val action: String? = null,
+    @SerialName("application") val application: String? = null,
 )
 
-/** Value of `session/openWorkspacePath`. */
+/** Value of `desktopFiles/open`. */
 @Serializable
 data class HostOpenPathValue(
     @SerialName("opened") val opened: Boolean = true,
