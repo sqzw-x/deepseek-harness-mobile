@@ -354,6 +354,8 @@
     <string name="terminal_empty">शुरू करने के लिए टर्मिनल बनाएँ</string>
     <string name="terminal_readonly">सिर्फ़ पढ़ें</string>
     <string name="terminal_control">कंट्रोल लें</string>
+    <string name="terminal_hand_back">एजेंट को वापस दें</string>
+    <string name="terminal_hand_back_confirm">वापसी की पुष्टि करें</string>
     <string name="feedback_note">फ़ीडबैक नोट (ज़रूरी नहीं)</string>
     <string name="feedback_send">फ़ीडबैक भेजें</string>
     <string name="system_prompt">सिस्टम निर्देश</string>

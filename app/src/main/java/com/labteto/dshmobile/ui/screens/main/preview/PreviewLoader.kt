@@ -166,7 +166,17 @@ internal class PreviewLoader(
 
     private suspend fun loadPage(api: DshApiClient, stat: WorkspaceFileStat, more: Boolean, changed: Boolean) {
         if (tab.tooLarge || (tab.text != null && !more)) return
-        val data = api.workspaceFileRead(key.sessionId, tab.path, WorkspaceFileRange(tab.nextLine)).requireValue()
+        val read = api.workspaceFileRead(key.sessionId, tab.path, WorkspaceFileRange(tab.nextLine))
+        // 0.3.0 refuses to decode a file it cannot prove is UTF-8. Show the bytes instead of
+        // failing the tab: the kind sniff behind `detectFileType` is a guess, and this is the host
+        // telling us the guess was wrong rather than the file being unreadable.
+        if (read is RpcResult.Err && read.error.code == "workspace-file/not-text") {
+            tab.type = FileType(PreviewKind.Binary, "bin", sniffed = true)
+            tab.text = null
+            loadBytes(api, stat)
+            return
+        }
+        val data = read.requireValue()
         if (data.version != stat.version) error(context.getString(R.string.panel_changed))
         val current = tab.text.orEmpty()
         if (current.length + data.text.length > MAX_PREVIEW_TEXT) {

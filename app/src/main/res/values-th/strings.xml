@@ -354,6 +354,8 @@
     <string name="terminal_empty">สร้างเทอร์มินัลเพื่อเริ่มต้น</string>
     <string name="terminal_readonly">อ่านอย่างเดียว</string>
     <string name="terminal_control">เข้าควบคุม</string>
+    <string name="terminal_hand_back">คืนให้เอเจนต์</string>
+    <string name="terminal_hand_back_confirm">ยืนยันการคืน</string>
     <string name="feedback_note">ความคิดเห็น (ไม่บังคับ)</string>
     <string name="feedback_send">ส่งความคิดเห็น</string>
     <string name="system_prompt">คำสั่งระบบ</string>

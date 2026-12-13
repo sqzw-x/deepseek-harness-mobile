@@ -354,6 +354,8 @@
     <string name="terminal_empty">创建终端以开始</string>
     <string name="terminal_readonly">只读</string>
     <string name="terminal_control">获取控制权</string>
+    <string name="terminal_hand_back">交还给智能体</string>
+    <string name="terminal_hand_back_confirm">确认交还</string>
     <string name="feedback_note">反馈说明（可选）</string>
     <string name="feedback_send">提交反馈</string>
     <string name="system_prompt">系统提示词</string>

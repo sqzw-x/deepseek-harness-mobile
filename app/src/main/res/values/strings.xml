@@ -361,6 +361,8 @@
     <string name="terminal_empty">Create a terminal to start</string>
     <string name="terminal_readonly">Read only</string>
     <string name="terminal_control">Take control</string>
+    <string name="terminal_hand_back">Hand back to agent</string>
+    <string name="terminal_hand_back_confirm">Confirm hand back</string>
     <string name="feedback_note">Feedback note (optional)</string>
     <string name="feedback_send">Submit feedback</string>
     <string name="system_prompt">System prompt</string>

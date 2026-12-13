@@ -354,6 +354,8 @@
     <string name="terminal_empty">শুরু করতে একটি টার্মিনাল তৈরি করুন</string>
     <string name="terminal_readonly">শুধু পড়া যাবে</string>
     <string name="terminal_control">কন্ট্রোল নিন</string>
+    <string name="terminal_hand_back">এজেন্টকে ফিরিয়ে দিন</string>
+    <string name="terminal_hand_back_confirm">ফিরিয়ে দেওয়া নিশ্চিত করুন</string>
     <string name="feedback_note">মতামত (না দিলেও চলবে)</string>
     <string name="feedback_send">মতামত পাঠান</string>
     <string name="system_prompt">সিস্টেম নির্দেশনা</string>

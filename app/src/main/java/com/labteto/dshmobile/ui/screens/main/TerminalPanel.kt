@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.core.wire.RpcResult
 import com.labteto.dshmobile.core.wire.decodeFromJsonElement
 import com.labteto.dshmobile.core.wire.dto.*
 import com.labteto.dshmobile.data.SessionStore
@@ -264,6 +265,8 @@ private fun TerminalScreen(store: SessionStore, key: ComposerKey, initial: WebTe
     var error by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(false) }
     var environment by remember { mutableStateOf<TerminalEnvironment?>(null) }
+    var handBackConfirm by remember { mutableStateOf(false) }
+    var handBackBusy by remember { mutableStateOf(false) }
     val attachmentId = remember(reconnect) { UUID.randomUUID().toString() }
     val input = remember { Channel<String>(64) }
     val colors = DsTheme.colors
@@ -397,6 +400,51 @@ private fun TerminalScreen(store: SessionStore, key: ComposerKey, initial: WebTe
                 )
             }
         }
+        // 0.3.0 splits who owns input from who created the terminal. Once the person types in an
+        // agent's terminal it is theirs until they hand it back, and the agent cannot write to it
+        // in the meantime — so the way back has to be on screen, not buried in a menu.
+        val canHandBack = info.origin == "agent" && info.control == "user" &&
+            info.agentReleased != true && info.state == "running"
+        if (canHandBack) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                DsButton(
+                    text = stringResource(
+                        if (handBackConfirm) R.string.terminal_hand_back_confirm else R.string.terminal_hand_back,
+                    ),
+                    onClick = {
+                        scope.launch {
+                            val api = store.apiForHost(key.host) ?: return@launch
+                            handBackBusy = true
+                            try {
+                                when (val r = api.terminalHandBack(key.sessionId, initial.id, handBackConfirm)) {
+                                    is RpcResult.Ok -> when (r.value) {
+                                        "needs-confirmation" -> handBackConfirm = true
+                                        "unavailable" -> {
+                                            handBackConfirm = false
+                                            info = info.copy(agentReleased = true)
+                                        }
+                                        else -> {
+                                            handBackConfirm = false
+                                            info = info.copy(control = "agent")
+                                        }
+                                    }
+                                    is RpcResult.Err -> error = r.error.message
+                                }
+                            } finally {
+                                handBackBusy = false
+                            }
+                        }
+                    },
+                    enabled = !handBackBusy,
+                    variant = DsButtonVariant.Outline,
+                    size = DsButtonSize.Small,
+                )
+            }
+        }
         if (info.state != "running") {
             val label = stringResource(if (info.state == "failed") R.string.common_error else R.string.chat_stopped) +
                 (info.exitCode?.let { " ($it)" } ?: "")
@@ -417,7 +465,16 @@ private fun TerminalScreen(store: SessionStore, key: ComposerKey, initial: WebTe
             scope.launch {
                 // Dropped rather than parked when the buffer is full: a key pressed while the host
                 // is behind should not surface minutes later as a stray character.
-                runCatching { input.trySend(buildJsonObject { put("type", JsonPrimitive("input")); put("data", JsonPrimitive(data)) }.toString()) }
+                runCatching {
+                    input.trySend(
+                        buildJsonObject {
+                            put("type", JsonPrimitive("input"))
+                            put("data", JsonPrimitive(data))
+                            // The on-screen keys are the person typing, exactly like the page's.
+                            put("typed", JsonPrimitive(true))
+                        }.toString(),
+                    )
+                }
             }
         }
     }

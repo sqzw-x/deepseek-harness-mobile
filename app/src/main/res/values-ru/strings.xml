@@ -354,6 +354,8 @@
     <string name="terminal_empty">Создайте терминал, чтобы начать</string>
     <string name="terminal_readonly">Только чтение</string>
     <string name="terminal_control">Взять управление</string>
+    <string name="terminal_hand_back">Вернуть агенту</string>
+    <string name="terminal_hand_back_confirm">Подтвердить возврат</string>
     <string name="feedback_note">Отзыв (необязательно)</string>
     <string name="feedback_send">Отправить отзыв</string>
     <string name="system_prompt">Системные инструкции</string>

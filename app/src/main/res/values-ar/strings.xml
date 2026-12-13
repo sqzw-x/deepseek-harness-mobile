@@ -354,6 +354,8 @@
     <string name="terminal_empty">أنشئ طرفية للبدء</string>
     <string name="terminal_readonly">للقراءة فقط</string>
     <string name="terminal_control">تولي التحكم</string>
+    <string name="terminal_hand_back">أعد التحكم إلى الوكيل</string>
+    <string name="terminal_hand_back_confirm">تأكيد الإعادة</string>
     <string name="feedback_note">ملاحظة التقييم (اختيارية)</string>
     <string name="feedback_send">إرسال التقييم</string>
     <string name="system_prompt">تعليمات النظام</string>

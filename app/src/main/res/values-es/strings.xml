@@ -354,6 +354,8 @@
     <string name="terminal_empty">Crea una terminal para empezar</string>
     <string name="terminal_readonly">Solo lectura</string>
     <string name="terminal_control">Tomar control</string>
+    <string name="terminal_hand_back">Devolver al agente</string>
+    <string name="terminal_hand_back_confirm">Confirmar la devolución</string>
     <string name="feedback_note">Comentario (opcional)</string>
     <string name="feedback_send">Enviar comentario</string>
     <string name="system_prompt">Instrucciones del sistema</string>

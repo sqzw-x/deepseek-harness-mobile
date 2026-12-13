@@ -354,6 +354,8 @@
     <string name="terminal_empty">شروع کرنے کے لیے ٹرمینل بنائیں</string>
     <string name="terminal_readonly">صرف پڑھنے کے لیے</string>
     <string name="terminal_control">کنٹرول لیں</string>
+    <string name="terminal_hand_back">ایجنٹ کو واپس دیں</string>
+    <string name="terminal_hand_back_confirm">واپسی کی تصدیق کریں</string>
     <string name="feedback_note">رائے (اختیاری)</string>
     <string name="feedback_send">رائے بھیجیں</string>
     <string name="system_prompt">سسٹم ہدایات</string>
