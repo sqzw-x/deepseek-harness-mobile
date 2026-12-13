@@ -25,6 +25,10 @@ class RewindCutsTest {
     )
     private fun marker(seq: Long) = UserMessageNode(seq, "k$seq", listOf(ChatBlock("text", "(empty message)")), "dsh-rewind")
 
+    /** The 0.28 marker: it carries the surface range it replaced, so no ledger is involved. */
+    private fun cutMarker(seq: Long, range: LongRange) =
+        UserMessageNode(seq, "k$seq", listOf(ChatBlock("text", "(empty message)")), "dsh-rewind", range)
+
     @Test
     fun `a targeted rewind hides the target through its marker and its own rows`() {
         val nodes = listOf(
@@ -100,6 +104,16 @@ class RewindCutsTest {
         val snapshot = EventFold("s").fold(listOf(marker, compaction))
         assertEquals(listOf(41L), snapshot.nodes.map { it.seq })
         assertEquals("dsh-rewind", (snapshot.nodes.single() as UserMessageNode).sourceKind)
+    }
+
+    /**
+     * Since plugin 0.28 the commit is an HTTP call, so there is no command ledger at all: the marker
+     * itself carries the range it replaced, and that range is the cut.
+     */
+    @Test
+    fun `a marker carrying its own range hides what it replaced and stays as the divider`() {
+        val nodes = listOf(user(20), assistant(21), user(30), assistant(31), cutMarker(32, 21L..31L))
+        assertEquals(setOf(21L, 30L, 31L), RewindCuts.hiddenSeqs(nodes))
     }
 
     @Test

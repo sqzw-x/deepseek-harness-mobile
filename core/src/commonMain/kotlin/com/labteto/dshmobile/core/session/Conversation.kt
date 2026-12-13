@@ -43,6 +43,12 @@ data class UserMessageNode(
     val messageId: String?,
     val blocks: List<ChatBlock>,
     val sourceKind: String?,
+    /**
+     * The surface range this marker replaced, when it is a `dsh-rewind` cut: every node in it
+     * was withdrawn from the conversation and must not draw. Null on a marker recorded by the
+     * command ledger instead, whose range is implied by the `command/done` that settled it.
+     */
+    val cut: LongRange? = null,
 ) : ChatNode {
     val previewText: String
         get() = blocks.firstOrNull { it.kind == "text" }?.text?.take(120) ?: ""

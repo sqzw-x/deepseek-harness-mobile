@@ -22,6 +22,10 @@ import kotlinx.serialization.json.longOrNull
  * - any other rewind stays visible, as it does in the browser: a failure, or a target given
  *   without a mode, whose result is the usage text that says what to type next.
  *
+ * Since plugin 0.28 the commit arrives over HTTP, so there is no ledger to read: that marker
+ * carries the `surfaceOp: replace` range it withdrew itself, and the range is the cut. Both
+ * protocols feed the same spans; a marker that carries a range is its own cut's divider.
+ *
  * A bare `/rewind`, or one naming its target by index, does cut the model's context — the host
  * rewinds to its latest message, or to the nth — but its args carry no `@seq`, so the ledger
  * cannot say what it withdrew. As in the browser, its rows hide and nothing else does.
@@ -57,6 +61,11 @@ object RewindCuts {
             val target = targetSeqOf(args) ?: continue
             spans.add(Cut(target, marker))
         }
+        // The marker protocol needs no ledger: the range it replaced is on the marker itself.
+        for (node in nodes) {
+            val cut = (node as? UserMessageNode)?.cut ?: continue
+            spans.add(Cut(cut.first, cut.last))
+        }
         val cuts = coalesce(spans)
         // Markers: each effective cut ends at the marker of the latest rewind in it, and that
         // marker is the divider the transcript draws. One inside a cut (an earlier rewind a later
@@ -65,7 +74,9 @@ object RewindCuts {
         val dividers = cuts.mapTo(HashSet()) { it.end }
         for (node in nodes) {
             if (node is UserMessageNode && node.sourceKind == REWIND_SOURCE_KIND) {
-                if (node.seq !in dividers) hidden.add(node.seq)
+                // A marker that carries its own range is the divider of that cut by construction;
+                // one the ledger recorded draws only when the newest cut ends on it.
+                if (node.cut == null && node.seq !in dividers) hidden.add(node.seq)
                 continue
             }
             if (cuts.any { node.seq in it.start..it.end }) hidden.add(node.seq)

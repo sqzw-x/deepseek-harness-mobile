@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -27,6 +28,22 @@ internal fun SessionEventEnvelope.foldsToNode(): Boolean =
 
 private fun SessionEventEnvelope.sourceKindOf(): String? =
     ((data as? JsonObject)?.get("source") as? JsonObject)?.get("kind")?.jsonPrimitive?.contentOrNull
+
+/**
+ * The range a rewind marker replaced, when this event is one.
+ *
+ * `dsh-rewind` (0.28 and later) does not delete the log: it appends a `user/message` whose
+ * `surfaceOp` replaces the range it withdrew. The harness serves the shadowed events to clients
+ * unchanged, so the transcript has to hide that range itself, from the marker it already draws.
+ */
+internal fun SessionEventEnvelope.rewindCut(sourceKind: String?): LongRange? {
+    if (sourceKind != REWIND_SOURCE_KIND) return null
+    val op = surfaceIntent as? JsonObject ?: return null
+    if (op["op"]?.jsonPrimitive?.contentOrNull != "replace") return null
+    val start = op["startSeq"]?.jsonPrimitive?.longOrNull ?: return null
+    val end = op["endSeq"]?.jsonPrimitive?.longOrNull ?: return null
+    return start..end
+}
 
 /**
  * Folds raw [SessionEventEnvelope]s into a [ConversationSnapshot].
@@ -205,7 +222,15 @@ private class FoldState(private val sessionId: String) {
                 blank = false
                 val messageId = data.jsonObject["id"]?.jsonPrimitive?.contentOrNull
                 val sourceKind = (data.jsonObject["source"] as? JsonObject)?.get("kind")?.jsonPrimitive?.contentOrNull
-                nodes.add(UserMessageNode(event.seq, messageId, parseBlocks(data.jsonObject["content"]), sourceKind))
+                nodes.add(
+                    UserMessageNode(
+                        seq = event.seq,
+                        messageId = messageId,
+                        blocks = parseBlocks(data.jsonObject["content"]),
+                        sourceKind = sourceKind,
+                        cut = event.rewindCut(sourceKind),
+                    ),
+                )
             }
 
             // Durable through harness 0.1.2; a live-only transient row since 0.1.3. Either way it
