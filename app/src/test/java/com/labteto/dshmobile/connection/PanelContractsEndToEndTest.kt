@@ -71,7 +71,6 @@ class PanelContractsEndToEndTest(private val kind: TransportKind) {
             assertTrue((api.messageFeedbackList("s") as RpcResult.Ok).value.value!!.items.isEmpty())
             val terminal = (api.terminalCreate("s", TerminalCreateRequest("t", 80, 24)) as RpcResult.Ok).value
             assertEquals("t", terminal.id)
-            assertTrue(api.terminalWrite("s", "t", "wrong-controller", "whoami\r") is RpcResult.Err)
             assertTrue(scenario.terminalInputs.isEmpty())
             assertTrue(api.terminalRename("s", "t", "Build") is RpcResult.Ok)
             assertEquals("Build", (api.terminalList("s") as RpcResult.Ok).value.single().title)

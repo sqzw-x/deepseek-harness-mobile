@@ -47,12 +47,25 @@ class TerminalInputLedger(
     /** Number of commands accepted but still waiting for room in the window. */
     val waiting: Int get() = queued.size
 
-    /** Accept keyboard input. False means the input would overflow a budget and was refused. */
-    fun write(data: String): Boolean {
+    /**
+     * Accept keyboard input. False means the input would overflow a budget and was refused.
+     *
+     * [typed] marks bytes a person typed. Harness 0.3.0 moves an agent-owned terminal's input
+     * control to the user on the first such write, so the protocol replies the page generates
+     * (cursor reports, terminal capability answers) must leave it false or they would seize the
+     * terminal from the agent that is working in it.
+     */
+    fun write(data: String, typed: Boolean = false): Boolean {
         if (data.isEmpty()) return true
         val bytes = data.encodeToByteArray().size
         if (inputBytes + bytes > maxInputBytes) return false
-        return admit(command("write") { put("data", JsonPrimitive(data)) }, bytes)
+        return admit(
+            command("write") {
+                put("data", JsonPrimitive(data))
+                if (typed) put("typed", JsonPrimitive(true))
+            },
+            bytes,
+        )
     }
 
     /** Accept a resize. Ordered with input, because the host applies both in sequence. */

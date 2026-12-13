@@ -764,15 +764,24 @@ class DshApiClient(
         call("terminal/create", JsonObject(terminalArgs(sessionId) + ("request" to encodeToJsonElement(TerminalCreateRequest.serializer(), request))))
     /** Arguments for the duplex `terminal/attach` stream (harness 0.2.1-alpha.3 and later). */
     fun terminalAttachArgs(sessionId: String, id: String): JsonObject = JsonObject(terminalArgs(sessionId, id))
-    /** Arguments for the pre-alpha.3 `terminal/follow` stream, kept for older hosts. */
-    fun terminalFollowArgs(sessionId: String, id: String, attachmentId: String): JsonObject =
-        JsonObject(terminalArgs(sessionId, id, attachmentId))
-    /** Pre-alpha.3 only: duplex hosts take input on the `terminal/attach` uplink and 404 this. */
-    suspend fun terminalWrite(sessionId: String, id: String, attachmentId: String, data: String): RpcResult<JsonElement> =
-        call("terminal/write", JsonObject(terminalArgs(sessionId, id, attachmentId) + ("data" to JsonPrimitive(data))))
-    /** Pre-alpha.3 only, like [terminalWrite]. */
-    suspend fun terminalResize(sessionId: String, id: String, attachmentId: String, cols: Int, rows: Int): RpcResult<JsonElement> =
-        call("terminal/resize", JsonObject(terminalArgs(sessionId, id, attachmentId) + mapOf("cols" to JsonPrimitive(cols), "rows" to JsonPrimitive(rows))))
+    /**
+     * `terminal/handBack` — give a terminal the user took over back to its agent.
+     *
+     * Added in 0.3.0 with the control split. `returned` means the agent owns input again;
+     * `needs-confirmation` means the shell still owns the foreground, so the caller asks the
+     * person and retries with `confirmed = true`; `unavailable` means there is nothing to hand
+     * back (not an agent terminal, already released, or no longer running).
+     */
+    suspend fun terminalHandBack(sessionId: String, id: String, confirmed: Boolean): RpcResult<String> =
+        when (
+            val result = call<JsonElement>(
+                "terminal/handBack",
+                JsonObject(terminalArgs(sessionId, id) + ("confirmed" to JsonPrimitive(confirmed))),
+            )
+        ) {
+            is RpcResult.Ok -> RpcResult.Ok(scalarString(result.value).orEmpty())
+            is RpcResult.Err -> result
+        }
     suspend fun terminalRename(sessionId: String, id: String, title: String): RpcResult<JsonElement> =
         call("terminal/rename", JsonObject(terminalArgs(sessionId, id) + ("title" to JsonPrimitive(title))))
     suspend fun terminalClose(sessionId: String, id: String): RpcResult<JsonElement> = call("terminal/close", terminalArgs(sessionId, id))

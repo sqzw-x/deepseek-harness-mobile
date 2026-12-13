@@ -20,10 +20,22 @@ import kotlinx.serialization.json.JsonElement
 /** [maxBufferedBytes] arrived with the duplex terminal (0.2.1-alpha.3) and is absent before it. */
 @Serializable data class TerminalEnvironment(val cwd: String, val maxInputBytes: Int, val maxCols: Int,
     val maxRows: Int, val scrollback: Int, val maxBufferedBytes: Int? = null)
-/** [controllerId] is the pre-alpha.3 input-control marker; duplex hosts send `writable` on frames instead. */
+/**
+ * [controllerId] was the pre-alpha.3 input-control marker; 0.3.0 publishes [origin] and [control]
+ * instead, and duplex hosts still send `writable` on frames. Both are absent on older hosts, so a
+ * row without them is a row that predates the split rather than one with no control at all.
+ */
 @Serializable data class WebTerminalInfo(val id: String, val title: String, val shell: TerminalShell,
     val cwd: String, val cols: Int, val rows: Int, val state: String, val exitCode: Int? = null,
-    val error: String? = null, val controllerId: String? = null)
+    val error: String? = null, val controllerId: String? = null,
+    /** Who created it: `user` or `agent`. */
+    val origin: String? = null,
+    /** Who holds input control now: `user` or `agent`. */
+    val control: String? = null,
+    /** True once the agent that owned this terminal has let go of it. */
+    val agentReleased: Boolean? = null,
+    /** The sandbox the terminal was created under, when the host reports one. */
+    val sandboxMode: String? = null)
 @Serializable data class TerminalCreateRequest(val id: String, val cols: Int, val rows: Int, val shellPath: String? = null)
 /** The host's uplink inbox budget for one duplex stream (`RemoteUplinkWindow`). */
 @Serializable data class RemoteUplinkWindow(val maxBytes: Int, val frameOverheadBytes: Int)

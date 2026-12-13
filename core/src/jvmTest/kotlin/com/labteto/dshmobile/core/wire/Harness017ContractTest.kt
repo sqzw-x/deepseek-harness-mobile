@@ -138,12 +138,12 @@ class Harness017ContractTest {
         assertEquals(JsonNull, t.args.getValue("request").jsonObject["ifVersion"])
     }
 
-    @Test fun `terminal writes carry controller identity and list uses session identity`() = runTest {
+    @Test fun `terminal hand back carries confirmation and list uses session identity`() = runTest {
         val t = Transport(); val api = DshApiClient(t)
-        t.value = "null"
-        api.terminalWrite("s", "terminal-1", "controller-1", "pwd\r")
-        assertEquals(setOf("agentId", "id", "attachmentId", "data"), t.args.keys)
-        assertEquals("pwd\r", t.args["data"]?.jsonPrimitive?.content)
+        t.value = "\"needs-confirmation\""
+        assertEquals(RpcResult.Ok("needs-confirmation"), api.terminalHandBack("s", "terminal-1", false))
+        assertEquals(setOf("agentId", "id", "confirmed"), t.args.keys)
+        assertEquals(false, t.args["confirmed"]?.jsonPrimitive?.boolean)
         t.value = "[]"; assertTrue(api.terminalList("s") is RpcResult.Ok)
         assertEquals(setOf("sessionId"), t.args.keys)
     }

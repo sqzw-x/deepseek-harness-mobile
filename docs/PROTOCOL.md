@@ -766,9 +766,11 @@ the phone's own /24.
   Android text preview retains at most 4 Mi characters per tab and binary reads at
   most the host cap or 32 MiB. Oversized pages report an error rather than truncating.
 - `terminal/environment|shells|create|attach|rename|close` use `agentId`;
-  `terminal/list` uses `sessionId`. Before 0.2.1-alpha.3, `terminal/follow|write|resize`
-  took the same `agentId` plus an `attachmentId`, and the controller was named on
-  `WebTerminalInfo.controllerId`.
+  `terminal/list` uses `sessionId`, and `terminal/handBack` (0.3.0) adds `confirmed`.
+  Input rides the `terminal/attach` uplink, not unary `write|resize` calls, which 0.3.0
+  removed; the first uplink write carrying `typed` takes input control from an
+  agent-owned terminal. `WebTerminalInfo` publishes `origin`, `control` and `agentReleased`
+  in place of the pre-0.2.1-alpha.3 `controllerId`.
   Every attachment begins with a complete snapshot, then monotonically sequenced output.
   Authentication and RPC stay in Kotlin. Bundled xterm receives rendering data and
   emits only input, resize, and readiness messages through its local bridge.

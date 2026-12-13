@@ -316,7 +316,10 @@ private fun TerminalScreen(store: SessionStore, key: ComposerKey, initial: WebTe
                 window.renderFrame=function(frame){if(frame.type==='snapshot'){term.reset();term.resize(frame.info.cols,frame.info.rows);term.write(frame.screen||'')}else if(frame.type==='output')term.write(frame.data||'')};
                 window.setWritable=function(value){term.options.disableStdin=!value;if(value){measure();term.focus()}};
                 window.setTheme=function(bg,fg){term.options.theme={background:bg,foreground:fg,cursor:fg};document.body.style.background=bg};
-                term.onData(data=>post({type:'input',data}));window.addEventListener('resize',measure);post({type:'ready'});
+                // 0.3.0 moves input control on the first write marked typed, so only bytes that
+                // follow a real key press carry the flag; the page's protocol replies do not.
+                window.__typedAt=0;window.addEventListener('keydown',()=>{window.__typedAt=performance.now()},{capture:true});
+                term.onData(data=>post({type:'input',data,typed:performance.now()-window.__typedAt<150}));window.addEventListener('resize',measure);post({type:'ready'});
                 </script></body></html>
             """.trimIndent(), "text/html", "utf-8", null)
         }
@@ -335,7 +338,7 @@ private fun TerminalScreen(store: SessionStore, key: ComposerKey, initial: WebTe
             val mux = store.muxForHost(key.host) ?: error(context.getString(R.string.common_offline))
             val env = api.terminalEnvironment(key.sessionId).requireValue()
             environment = env
-            val attached = attachDuplex(mux, api, key, initial, env, view, input,
+            attachDuplex(mux, api, key, initial, env, view, input,
                 onFrame = { frame, isWritable ->
                     if (frame.type == "snapshot") connected = true
                     frame.info?.let { info = it }
@@ -344,22 +347,6 @@ private fun TerminalScreen(store: SessionStore, key: ComposerKey, initial: WebTe
                 onInputRefused = { error = context.getString(R.string.panel_too_large) },
                 gapMessage = context.getString(R.string.panel_changed),
             )
-            if (!attached) {
-                // A host before 0.2.1-alpha.3 has no duplex attach. It streams the screen on
-                // `terminal/follow` and takes input as separate calls, with control decided by
-                // which attachment id the host names as controller.
-                followLegacy(mux, api, key, initial, attachmentId, env, view, input,
-                    onFrame = { frame ->
-                        if (frame.type == "snapshot") connected = true
-                        frame.info?.let { info = it }
-                        writable = connected && info.state == "running" && info.controllerId == attachmentId
-                    },
-                    isWritable = { writable },
-                    onInputFailed = { message -> writable = false; error = message },
-                    gapMessage = context.getString(R.string.panel_changed),
-                    tooLargeMessage = context.getString(R.string.panel_too_large),
-                )
-            }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message }
         finally { connected = false; writable = false }
@@ -367,7 +354,7 @@ private fun TerminalScreen(store: SessionStore, key: ComposerKey, initial: WebTe
     // Hold the terminal open for as long as this tab is on screen.
     //
     // Current-master hosts reclaim a terminal after a couple of hours of confirmed idle unless
-    // some window is holding it, and `terminal/follow` deliberately does not count — it is a
+    // some window is holding it, and an attachment deliberately does not count — it is a
     // subscription to the screen, not a claim on the process. Without this a terminal left open on
     // a phone is collected underneath the person while its tab still looks live.
     //
@@ -491,14 +478,6 @@ private fun TerminalKey(label: String, enabled: Boolean, primary: Boolean = fals
     }
 }
 
-/** Gateway answers meaning the host has no such stream, as opposed to refusing this request. */
-private val NO_DUPLEX = setOf(
-    "gateway/method-unavailable",
-    "gateway/invocation-unavailable",
-    "gateway/arguments-invalid",
-    "capability-unavailable",
-)
-
 /**
  * Run one `terminal/attach` attachment (harness 0.2.1-alpha.3 and later) until it ends.
  *
@@ -506,9 +485,6 @@ private val NO_DUPLEX = setOf(
  * [TerminalInputLedger] keeps those within the host's window and releases them on `ack`. Input
  * and resizes from the page are pumped onto the uplink by a sibling coroutine for as long as the
  * stream is open.
- *
- * Returns false, having done nothing visible, when the host has no duplex attach at all, so the
- * caller can fall back to the older follow-and-call protocol.
  */
 private suspend fun attachDuplex(
     mux: com.labteto.dshmobile.core.wire.RemoteStreamMux,
@@ -521,7 +497,7 @@ private suspend fun attachDuplex(
     onFrame: (TerminalFrame, Boolean?) -> Unit,
     onInputRefused: () -> Unit,
     gapMessage: String,
-): Boolean = coroutineScope {
+) = coroutineScope {
     val stream = mux.open("terminal/attach", api.terminalAttachArgs(key.sessionId, terminal.id))
     val ledger = com.labteto.dshmobile.core.wire.TerminalInputLedger(env.maxInputBytes, env.maxBufferedBytes)
     var writable = false
@@ -540,7 +516,6 @@ private suspend fun attachDuplex(
             val raw = try {
                 stream.receive()
             } catch (e: com.labteto.dshmobile.core.wire.RemoteStreamException) {
-                if (outputSequence == null && !e.carrier && e.error.code in NO_DUPLEX) return@coroutineScope false
                 throw e
             } ?: break
             val frame = decodeFromJsonElement(TerminalFrame.serializer(), raw)
@@ -557,7 +532,10 @@ private suspend fun attachDuplex(
                             val json = runCatching { JSONObject(message) }.getOrNull() ?: continue
                             if (!writable) continue
                             val accepted = when (json.optString("type")) {
-                                "input" -> ledger.write(json.optString("data"))
+                                "input" -> ledger.write(
+                                    json.optString("data"),
+                                    typed = json.optBoolean("typed", false),
+                                )
                                 "resize" -> {
                                     val c = json.optInt("cols").coerceIn(2, env.maxCols)
                                     val r = json.optInt("rows").coerceIn(1, env.maxRows)
@@ -600,67 +578,8 @@ private suspend fun attachDuplex(
                 }
             }
         }
-        true
     } finally {
         pump?.cancel()
         stream.cancel()
     }
 }
-
-/** The pre-alpha.3 terminal: `terminal/follow` for the screen, unary write and resize for input. */
-private suspend fun followLegacy(
-    mux: com.labteto.dshmobile.core.wire.RemoteStreamMux,
-    api: com.labteto.dshmobile.core.wire.DshApiClient,
-    key: ComposerKey,
-    terminal: WebTerminalInfo,
-    attachmentId: String,
-    env: TerminalEnvironment,
-    view: WebView,
-    input: Channel<String>,
-    onFrame: (TerminalFrame) -> Unit,
-    isWritable: () -> Boolean,
-    onInputFailed: (String?) -> Unit,
-    gapMessage: String,
-    tooLargeMessage: String,
-) = coroutineScope {
-    val pump = launch {
-        for (message in input) {
-            if (!isWritable()) continue
-            try {
-                val json = JSONObject(message)
-                when (json.optString("type")) {
-                    "input" -> {
-                        val data = json.optString("data")
-                        if (data.toByteArray(Charsets.UTF_8).size > env.maxInputBytes) error(tooLargeMessage)
-                        api.terminalWrite(key.sessionId, terminal.id, attachmentId, data).requireValue()
-                    }
-                    "resize" -> {
-                        val cols = json.optInt("cols").coerceIn(2, env.maxCols)
-                        val rows = json.optInt("rows").coerceIn(1, env.maxRows)
-                        api.terminalResize(key.sessionId, terminal.id, attachmentId, cols, rows).requireValue()
-                        view.evaluateJavascript("term.resize($cols,$rows)", null)
-                    }
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { onInputFailed(e.message) }
-        }
-    }
-    try {
-        var sequence: Long? = null
-        mux.openStream("terminal/follow", api.terminalFollowArgs(key.sessionId, terminal.id, attachmentId)).collect { raw ->
-            val frame = decodeFromJsonElement(TerminalFrame.serializer(), raw)
-            if (frame.type == "snapshot") sequence = frame.sequence
-            else if (frame.type == "output") {
-                val next = frame.sequence ?: error(gapMessage)
-                if (sequence == null || next != sequence!! + 1) error(gapMessage)
-                sequence = next
-            }
-            onFrame(frame)
-            view.evaluateJavascript("renderFrame($raw)", null)
-        }
-    } finally {
-        pump.cancel()
-    }
-}
-
-
