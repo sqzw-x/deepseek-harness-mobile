@@ -19,13 +19,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Shapes transcribed from `dsh-v0.2.1-rc.2` (`protocol/687f282.json`), the current baseline. */
+/** Shapes transcribed from `dsh-v0.2.1-rc.2` (`protocol/687f282.json`); the app's baseline is newer. */
 class Harness021Rc2ContractTest {
     private val fixture = WireJson.parseToJsonElement(javaClass.getResource("/protocol/687f282.json")!!.readText()).jsonObject
 
-    @Test fun `the fixture is the pinned baseline`() {
-        assertEquals(DshCore.PROTOCOL_COMMIT, fixture.getValue("upstreamCommit").jsonPrimitive.content)
-        assertEquals(DshCore.PROTOCOL_BASELINE, fixture.getValue("release").jsonPrimitive.content)
+    @Test fun `the fixture is the one the constants name`() {
+        assertEquals(DshCore.PROTOCOL_FIXTURE_COMMIT, fixture.getValue("upstreamCommit").jsonPrimitive.content)
+        assertEquals(DshCore.PROTOCOL_FIXTURE_RELEASE, fixture.getValue("release").jsonPrimitive.content)
     }
 
     @Test fun `duplex terminal frames decode with control and the uplink window`() {

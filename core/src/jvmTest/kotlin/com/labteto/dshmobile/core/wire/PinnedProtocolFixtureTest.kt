@@ -11,8 +11,8 @@ import org.junit.Test
  * Shapes pinned at tag `dsh-v0.2.1-alpha.1` (`protocol/5badb15.json`), with legacy shapes from
  * `dsh-v0.1.7-rc.2`, decoded by the shipped DTOs and fold.
  *
- * The fixture's commit must equal [DshCore.PROTOCOL_COMMIT], so moving the baseline without
- * re-transcribing the fixture fails here rather than passing on stale shapes.
+ * The fixture's commit must equal [DshCore.PROTOCOL_FIXTURE_COMMIT], so a fixture swapped in
+ * without updating that constant fails here rather than passing on stale shapes.
  */
 class PinnedProtocolFixtureTest {
     private val fixture = Json.parseToJsonElement(javaClass.getResource("/protocol/5badb15.json")!!.readText()).jsonObject

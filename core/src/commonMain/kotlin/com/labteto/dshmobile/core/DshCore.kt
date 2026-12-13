@@ -33,5 +33,14 @@ object DshCore {
      * writes; the mux frames, session events and projection keys this client folds are unchanged.
      */
     const val PROTOCOL_BASELINE = "0.3.0-rc.1"
-    const val PROTOCOL_COMMIT = "687f282e8625c6b8d11ff58211a90524be2e4317"
+
+    /**
+     * The checkout `protocol/687f282.json` was transcribed from.
+     *
+     * That fixture is a decoding test, not a statement about what the app talks to: the frames it
+     * records are the ones 0.3.0 still sends, so it was left as cut rather than relabelled to the
+     * newer baseline it did not come from.
+     */
+    const val PROTOCOL_FIXTURE_COMMIT = "687f282e8625c6b8d11ff58211a90524be2e4317"
+    const val PROTOCOL_FIXTURE_RELEASE = "0.2.1-rc.2"
 }
