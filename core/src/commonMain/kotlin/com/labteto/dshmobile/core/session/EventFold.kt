@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.core.session
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -38,7 +39,10 @@ private fun SessionEventEnvelope.sourceKindOf(): String? =
  */
 internal fun SessionEventEnvelope.rewindCut(sourceKind: String?): LongRange? {
     if (sourceKind != REWIND_SOURCE_KIND) return null
-    val op = surfaceIntent as? JsonObject ?: return null
+    val op = (surfaceIntent as? JsonObject)
+        ?: surfaceOp?.takeIf { it.startsWith("{") }
+            ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        ?: return null
     if (op["op"]?.jsonPrimitive?.contentOrNull != "replace") return null
     val start = op["startSeq"]?.jsonPrimitive?.longOrNull ?: return null
     val end = op["endSeq"]?.jsonPrimitive?.longOrNull ?: return null

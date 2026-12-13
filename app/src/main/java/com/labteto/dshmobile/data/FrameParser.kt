@@ -42,6 +42,10 @@ fun wireEventToEnvelope(event: SessionWireEvent): SessionEventEnvelope = Session
     surfaceOp = event.surfaceOp?.let { raw ->
         (raw as? JsonPrimitive)?.contentOrNull ?: raw.toString()
     },
+    // The string form above is the legacy carrier field the live state reads; the structured one
+    // is what the fold needs to hide a rewind range (and to replay a compaction). Dropping it
+    // here is why a replayed rewind used to cut nothing.
+    surfaceIntent = event.surfaceOp,
     ignorable = event.ignorable,
 )
 
