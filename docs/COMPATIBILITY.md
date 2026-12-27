@@ -6,6 +6,7 @@ DSH Mobile speaks the DeepSeek Harness web-client protocol over `/api`. The prot
 
 | DSH Mobile | Harness | Notes |
 |---|---|---|
+| 0.21.1-sqzwx.20 | 0.4.0-rc.1 | Speaks 0.4.0-rc.1's contract: streamed content search (`session/searchStream`), `session/events` history pages, explicit `WorkspaceLocation` file calls resolved from the Session's execution host, default environments on `workspace/follow`, Host-owned blocking question timeouts (`watchTimeout`/`holdTimeout`), and `session/resumeQueue` for an idle queue. The removed unary search/page and relative file-path shapes mean those surfaces need a 0.4.0 host. Verified on the Windows build host: core, mock-harness, sharedUi and app unit tests, conformance test compilation, lint and the debug APK pass. Real-host conformance, live emulator checks and iOS were not rerun |
 | 0.21.1-sqzwx.19 | 0.3.0-rc.1 | Speaks 0.3.0's names: `desktopFiles/canOpen` for the connect probe, `models/catalog`, `desktopFiles/open`, and `subagents/interruptByUser` with membership from the `subagentCatalog` projection. Terminal input rides the `terminal/attach` uplink with `typed`, `terminal/handBack` is offered while a person holds an agent's terminal, and the unary `terminal/write|resize` fallback is gone with the 0.1.6 file-read one. The protocol label names this baseline. Verified on the Windows build host: core, mock-harness and app unit tests, lint and the debug APK pass. Live against a 0.3.0-rc.1 harness the app connects, lists 21 real sessions, renders a transcript with its goal, browses the workspace, opens Settings and Plugins, and runs a typed command in a new terminal; rewind to a sent message goes through dsh-rewind-plugin 0.28's own routes, and the withdrawn rows leave the transcript. Real-host conformance and iOS were not rerun |
 | 0.21.1-sqzwx.17 (this fork) | 0.2.2-rc.1 | Same harness as .15. A reply is one selection domain now, so Select all and a drag reach its every paragraph, bullet, heading and table cell, and a line carrying a link can be selected at all; dragging a selection handle no longer scrolls the transcript past what the finger asked for. The full-screen composer keeps the caret on the line being typed when the keyboard opens, and brings that line back into view once the keyboard has settled. Verified on the Windows build host: core, mock-harness and app unit tests, lint, and the debug, release and androidTest APKs pass, with 44 targeted emulator tests covering the new selection and composer behaviour. Real-host conformance and iOS were not rerun |
 | 0.21.1-sqzwx.15  | 0.2.2-rc.1 | Same harness as .14. PTC mode's `run_code` now lists the calls its program dispatched as rows under the call that made them. Verified on the Windows build host: core, mock-harness and app unit tests, lint and the debug/androidTest APKs pass, and a targeted emulator render test draws the nested rows. Real-host conformance and iOS were not rerun |
@@ -90,7 +91,7 @@ The suite skips when no checkout is selected or discoverable. An explicitly sele
 DSH_HARNESS_SRC=/path/to/deepseek-harness ./gradlew :conformance:test
 ```
 
-Against 0.2.1-alpha.1 it checks:
+The suite checks against the pinned harness:
 
 - launch-token exchange and browser session, plus unauthenticated 401 handling;
 - the `$events` ready frame and argument names for the endpoints exercised by the suite;
@@ -119,6 +120,21 @@ in the validation document.
 ## Breaking changes by harness release
 
 See [protocol notes](PROTOCOL.md) for the shapes.
+
+### 0.4.0
+
+`session/search` and `session/page` are gone. Content search is the `session/searchStream` mux
+stream (`matches` batches then `done` with availability/progress); history pages ride
+`session/events` with the same request and follow-cursor pinning. Every `workspaceFiles` call now
+names an explicit `location:{path,hostId?}` with an absolute execution-host path (a `readBytes`
+target may instead be relative to its absolute `options.baseFile`); the app resolves the Session's
+effective directory and `workingDirectoryHost` against it, so file listing, previews, related web
+assets and change watches follow the Session's execution host. `workspace/follow` adds default
+environments and environment frames, and `environment/change` is a log-only Session event.
+Blocking question requests use `timeout:{id}` instead of `wait`, observed through
+`userQuestions/watchTimeout` and held through `userQuestions/holdTimeout`; the Host owns expiry.
+`session/resumeQueue` wakes an idle Agent with queued input. This build has no fallback to the
+removed 0.3.0 search, history and file shapes, so those surfaces need a 0.4.0 host.
 
 ### 0.2.2
 
