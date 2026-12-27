@@ -45,9 +45,8 @@ import com.labteto.dshmobile.core.wire.dto.SessionPromptRequest
 import com.labteto.dshmobile.core.wire.dto.SessionPromptValue
 import com.labteto.dshmobile.core.wire.dto.SessionRenameRequest
 import com.labteto.dshmobile.core.wire.dto.SessionRenameValue
-import com.labteto.dshmobile.core.wire.dto.SessionSearchRequest
-import com.labteto.dshmobile.core.wire.dto.SessionSearchValue
 import com.labteto.dshmobile.core.wire.dto.SessionSelectModelRequest
+import com.labteto.dshmobile.core.wire.dto.SessionSearchStreamRequest
 import com.labteto.dshmobile.core.wire.dto.SessionSelectModelValue
 import com.labteto.dshmobile.core.wire.dto.SessionUpdateQueueRequest
 import com.labteto.dshmobile.core.wire.dto.SessionUpdateQueueValue
@@ -392,24 +391,31 @@ class DshApiClient(
             args { put("_request", encodeToJsonElement(SessionListRequest.serializer(), SessionListRequest(cursor))) },
         )
 
-    /** `session/search` — searches the user/assistant/steering surface across visible sessions. */
-    suspend fun sessionSearch(query: String): RpcResult<SessionSearchValue> =
-        callRequest("session/search", SessionSearchRequest(query))
+    /**
+     * Named arguments of the `session/searchStream` mux stream (harness 0.4.0). The stream replaces
+     * the unary `session/search` endpoint; `archived: "include"` keeps what the removed endpoint returned.
+     */
+    fun sessionSearchStreamArgs(query: String, archived: String? = "include"): JsonObject = args {
+        put("request", encodeToJsonElement(SessionSearchStreamRequest.serializer(), SessionSearchStreamRequest(query, archived)))
+    }
 
     /** `session/create` — creates a real session and its idle agent. */
     suspend fun sessionCreate(request: SessionCreateRequest): RpcResult<SessionCreateValue> =
         callRequest("session/create", request)
 
     /**
-     * `session/page` — one message-aligned backwards page of history.
+     * `session/events` — one message-aligned backwards page of history.
+     *
+     * Harness 0.4.0 removed the deprecated `session/page` alias; the answers are the same
+     * `SessionEventsPage`, now carried by `session/events` alone.
      *
      * [SessionPageRequest.throughSeq] is mandatory and must come from the matching
      * `session/follow` generation's opening cursor: it pins the read to the same log cut, which
      * is what makes a page and the live tail joinable. There is no way to page without following
      * first, which is the substantive change from `session.history`.
      */
-    suspend fun sessionPage(request: SessionPageRequest): RpcResult<SessionPage> =
-        callRequest("session/page", request)
+    suspend fun sessionEvents(request: SessionPageRequest): RpcResult<SessionPage> =
+        callRequest("session/events", request)
 
     /** `models/catalog` — every currently routable model, grouped by provider. */
     suspend fun modelCatalog(): RpcResult<ModelCatalog> = callEmpty("models/catalog")
@@ -453,6 +459,10 @@ class DshApiClient(
     /** `session/updateQueue` — edits, removes, or strictly steers one pending queued occurrence. */
     suspend fun sessionUpdateQueue(request: SessionUpdateQueueRequest): RpcResult<SessionUpdateQueueValue> =
         callRequest("session/updateQueue", request)
+
+    /** `session/resumeQueue` — wakes an idle Agent to consume its pending queue (harness 0.4.0). */
+    suspend fun sessionResumeQueue(request: SessionResumeQueueRequest): RpcResult<SessionResumeQueueValue> =
+        callRequest("session/resumeQueue", request)
 
     /** `session/cancel` — stops an ordinary session's active turn, preserving pending inbox work. */
     suspend fun sessionCancel(request: SessionCancelRequest): RpcResult<SessionCancelValue> =
@@ -782,15 +792,20 @@ class DshApiClient(
     suspend fun workspaceUnarchiveSession(sessionId: String): RpcResult<WorkspaceArchiveValue> =
         callRequest("workspace/unarchiveSession", WorkspaceUnarchiveSessionRequest(sessionId))
 
-    private fun fileArgs(sessionId: String, path: String) = args {
-        put("workspaceFileScopeId", JsonPrimitive(sessionId)); put("path", JsonPrimitive(path))
+    /**
+     * Named arguments shared by every `workspaceFiles` RPC (harness 0.4.0): the authorizing Session
+     * and an explicit `WorkspaceLocation` whose absolute path names the target.
+     */
+    fun workspaceFileLocationArgs(sessionId: String, location: WorkspaceLocation): JsonObject = args {
+        put("workspaceFileScopeId", JsonPrimitive(sessionId))
+        put("location", encodeToJsonElement(WorkspaceLocation.serializer(), location))
     }
-    suspend fun workspaceFileList(sessionId: String, path: String): RpcResult<WorkspaceDirectoryListing> =
-        call("workspaceFiles/list", fileArgs(sessionId, path))
-    suspend fun workspaceFileStat(sessionId: String, path: String): RpcResult<WorkspaceFileStat> =
-        call("workspaceFiles/stat", fileArgs(sessionId, path))
-    suspend fun workspaceFileRead(sessionId: String, path: String, range: WorkspaceFileRange = WorkspaceFileRange()): RpcResult<WorkspaceFileText> =
-        call("workspaceFiles/read", JsonObject(fileArgs(sessionId, path) + ("range" to encodeToJsonElement(WorkspaceFileRange.serializer(), range))))
+    suspend fun workspaceFileList(sessionId: String, location: WorkspaceLocation): RpcResult<WorkspaceDirectoryListing> =
+        call("workspaceFiles/list", workspaceFileLocationArgs(sessionId, location))
+    suspend fun workspaceFileStat(sessionId: String, location: WorkspaceLocation): RpcResult<WorkspaceFileStat> =
+        call("workspaceFiles/stat", workspaceFileLocationArgs(sessionId, location))
+    suspend fun workspaceFileRead(sessionId: String, location: WorkspaceLocation, range: WorkspaceFileRange = WorkspaceFileRange()): RpcResult<WorkspaceFileText> =
+        call("workspaceFiles/read", JsonObject(workspaceFileLocationArgs(sessionId, location) + ("range" to encodeToJsonElement(WorkspaceFileRange.serializer(), range))))
 
     /**
      * `workspaceFiles/readBytes` — a file's raw bytes: the whole file, one byte window, or a file
@@ -803,7 +818,7 @@ class DshApiClient(
      */
     suspend fun workspaceFileReadBytes(
         sessionId: String,
-        path: String,
+        location: WorkspaceLocation,
         options: WorkspaceByteReadOptions = WorkspaceByteReadOptions(),
     ): RpcResult<WorkspaceFileContent> = unaryWith(
         "workspaceFiles/readBytes",
@@ -811,7 +826,7 @@ class DshApiClient(
             put(
                 "args",
                 JsonObject(
-                    fileArgs(sessionId, path) +
+                    workspaceFileLocationArgs(sessionId, location) +
                         ("options" to encodeToJsonElement(WorkspaceByteReadOptions.serializer(), options)),
                 ),
             )

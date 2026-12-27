@@ -190,7 +190,7 @@ private fun QuestionWaitHeader(card: QuestionCardState, onHold: () -> Unit) {
         QuestionWaitStatus.Continued -> stringResource(R.string.ux_b_continued)
         QuestionWaitStatus.Queued -> stringResource(R.string.harness_reply_queued)
         QuestionWaitStatus.Settled -> stringResource(R.string.harness_answered)
-        QuestionWaitStatus.Waiting -> stringResource(if (card.ready) R.string.ux_b_held else R.string.common_loading)
+        QuestionWaitStatus.Waiting -> stringResource(if (card.ready && card.timeoutId == null) R.string.ux_b_held else R.string.common_loading)
     }
     val announcement = if (status == QuestionWaitStatus.Countdown) stringResource(R.string.ux_b_countdown_description) else label
     Row(

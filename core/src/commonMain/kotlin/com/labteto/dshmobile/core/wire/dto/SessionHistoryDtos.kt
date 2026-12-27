@@ -32,7 +32,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * (v0.1.3-alpha.1).
  *
  * Harness 0.1.2 split reading a transcript into a live `session/follow` stream and a
- * `session/page` unary read, and the two are not independent: a page must be pinned to the follow
+ * unary page read (now `session/events`), and the two are not independent: a page must be pinned to the follow
  * generation's opening cursor. See [SessionPageRequest].
  *
  * Harness 0.1.3 changed what those two carry. Session format v2 keeps one durable settlement per
@@ -229,7 +229,7 @@ object SessionHistoryRecordSerializer : KSerializer<SessionHistoryRecord> {
 }
 
 /**
- * Named arguments of `session/page`.
+ * Named arguments of `session/events` (0.4.0 removed the `session/page` alias).
  *
  * [throughSeq] is mandatory and comes from the matching `session/follow` generation's opening
  * cursor: it fixes the read at the same log cut, which is what lets a page and the live tail be
@@ -702,6 +702,8 @@ sealed class WorkspaceFollowFrame {
         @SerialName("type") override val type: String = "baseline",
         @SerialName("workspaces") val workspaces: List<WorkspaceView> = emptyList(),
         @SerialName("workspaceIds") val workspaceIds: List<String> = emptyList(),
+        /** Harness 0.4.0: the default environment of each Workspace in the baseline. */
+        @SerialName("environments") val environments: List<EnvironmentView> = emptyList(),
         @SerialName("archivedSessionIds") val archivedSessionIds: List<String> = emptyList(),
         /**
          * Harness 0.1.7's registry-global pin set, most recently pinned first. Null when the host
@@ -745,6 +747,20 @@ sealed class WorkspaceFollowFrame {
         @SerialName("pinnedSessionIds") val pinnedSessionIds: List<String> = emptyList(),
     ) : WorkspaceFollowFrame()
 
+    /** Harness 0.4.0: one saved environment was added or changed. */
+    @Serializable
+    data class Environment(
+        @SerialName("type") override val type: String = "environment",
+        @SerialName("environment") val environment: EnvironmentView,
+    ) : WorkspaceFollowFrame()
+
+    /** Harness 0.4.0: one saved environment was removed. */
+    @Serializable
+    data class EnvironmentRemoved(
+        @SerialName("type") override val type: String = "environmentRemoved",
+        @SerialName("environmentId") val environmentId: String,
+    ) : WorkspaceFollowFrame()
+
     /** A frame of an unknown `type`, preserved verbatim. */
     data class Unknown(
         override val type: String,
@@ -772,6 +788,10 @@ object WorkspaceFollowFrameSerializer : KSerializer<WorkspaceFollowFrame> {
                 encodeToJsonElement(WorkspaceFollowFrame.Archived.serializer(), value)
             is WorkspaceFollowFrame.Pinned ->
                 encodeToJsonElement(WorkspaceFollowFrame.Pinned.serializer(), value)
+            is WorkspaceFollowFrame.Environment ->
+                encodeToJsonElement(WorkspaceFollowFrame.Environment.serializer(), value)
+            is WorkspaceFollowFrame.EnvironmentRemoved ->
+                encodeToJsonElement(WorkspaceFollowFrame.EnvironmentRemoved.serializer(), value)
             is WorkspaceFollowFrame.Unknown -> value.raw
         }
         (encoder as JsonEncoder).encodeJsonElement(json)
@@ -787,6 +807,7 @@ object WorkspaceFollowFrameSerializer : KSerializer<WorkspaceFollowFrame> {
                 if (value == null) decodeFromJsonElement(WorkspaceFollowFrame.Baseline.serializer(), json)
                 else WorkspaceFollowFrame.Baseline(
                     workspaces = (value["items"] as? JsonArray).orEmpty().map { decodeFromJsonElement(WorkspaceView.serializer(), it) },
+                    environments = (value["environments"] as? JsonArray).orEmpty().map { decodeFromJsonElement(EnvironmentView.serializer(), it) },
                     archivedSessionIds = (value["archivedSessionIds"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content },
                     pinnedSessionIds = (value["pinnedSessionIds"] as? JsonArray)?.map { it.jsonPrimitive.content },
                 )
@@ -796,6 +817,8 @@ object WorkspaceFollowFrameSerializer : KSerializer<WorkspaceFollowFrame> {
             "order" -> decodeFromJsonElement(WorkspaceFollowFrame.Order.serializer(), json)
             "archived" -> decodeFromJsonElement(WorkspaceFollowFrame.Archived.serializer(), json)
             "pinned" -> decodeFromJsonElement(WorkspaceFollowFrame.Pinned.serializer(), json)
+            "environment" -> decodeFromJsonElement(WorkspaceFollowFrame.Environment.serializer(), json)
+            "environmentRemoved" -> decodeFromJsonElement(WorkspaceFollowFrame.EnvironmentRemoved.serializer(), json)
             else -> WorkspaceFollowFrame.Unknown(type, json)
         }
     }

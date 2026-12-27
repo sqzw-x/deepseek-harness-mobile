@@ -7,7 +7,7 @@
  * everything as JSON / NDJSON into capture-output/ (gitignored):
  *
  *   session.list.json      {"request": <client-request>, "response": <server-response>}
- *   session.page.json      same wrapper (only when session/list returned sessions)
+  *   session.events.json    same wrapper (only when session/list returned sessions)
  *   model.catalog.json     same wrapper
  *   commands.list.json     same wrapper for the session's command catalog
  *   events.ndjson          one {"request": null, "response": <$events frame>} per line
@@ -274,18 +274,18 @@ async function main() {
     console.warn(`$events opened with "${ready?.type}" rather than "ready"`);
   }
 
-  // 5. A history page, which needs the follow snapshot's cursor: `session/page`
+  // 5. A history page, which needs the follow snapshot's cursor: `session/events`
   //    will not answer without one, because a page is pinned to the same log cut
   //    the live tail opened at.
   const snapshot = firstItems['session/follow'];
   if (address !== null && snapshot?.type === 'snapshot') {
-    const page = await postJson('session/page', {
+    const page = await postJson('session/events', {
       request: { address, throughSeq: snapshot.cursor, maxMessages: 60 },
     });
-    console.log(`session/page -> HTTP ${page.status} (throughSeq ${snapshot.cursor})`);
-    await writeCaptured('session.page.json', page.request, page.response);
+    console.log(`session/events -> HTTP ${page.status} (throughSeq ${snapshot.cursor})`);
+    await writeCaptured('session.events.json', page.request, page.response);
   } else if (address !== null) {
-    console.log('session/follow produced no snapshot, skipping session/page');
+    console.log('session/follow produced no snapshot, skipping session/events');
   }
 
   console.log('capture complete. Files under ' + OUT_DIR);

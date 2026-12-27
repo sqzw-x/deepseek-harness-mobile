@@ -68,39 +68,41 @@ class Harness017ContractTest {
         assertTrue(roster.modeSelectionEnabled)
     }
 
-    @Test fun `file operations use header lookup identity and explicit ranges`() = runTest {
+    @Test fun `file operations use an explicit location and explicit ranges`() = runTest {
         val t = Transport(); val api = DshApiClient(t)
         t.value = """{"absolutePath":"/work/a.kt","version":"v1","offset":1,"text":"abc","lines":1,"eof":true}"""
-        assertTrue(api.workspaceFileRead("cold-child", "a.kt") is RpcResult.Ok)
-        assertEquals(setOf("workspaceFileScopeId", "path", "range"), t.args.keys)
+        assertTrue(api.workspaceFileRead("cold-child", WorkspaceLocation("/work/a.kt")) is RpcResult.Ok)
+        assertEquals(setOf("workspaceFileScopeId", "location", "range"), t.args.keys)
         assertEquals("cold-child", t.args["workspaceFileScopeId"]?.jsonPrimitive?.content)
+        assertEquals("/work/a.kt", t.args["location"]?.jsonObject?.get("path")?.jsonPrimitive?.content)
         assertEquals(1, t.args["range"]?.jsonObject?.get("offset")?.jsonPrimitive?.int)
     }
 
-    @Test fun `readBytes sends options and reads its bytes from the multipart answer`() = runTest {
+    @Test fun `readBytes sends a location and options and reads its bytes from the multipart answer`() = runTest {
         val t = Transport(); val api = DshApiClient(t)
         val bytes = ByteArray(300) { it.toByte() }
         t.answer = { _, rpcId -> multipart(rpcId, """{"absolutePath":"/w/a.png","version":"v1","bytes":300,"offset":0,"data":null,"eof":true}""", bytes) }
 
-        val whole = api.workspaceFileReadBytes("s", "a.png") as RpcResult.Ok
+        val whole = api.workspaceFileReadBytes("s", WorkspaceLocation("/w/a.png")) as RpcResult.Ok
         assertEquals("/api/workspaceFiles/readBytes", t.path)
-        assertEquals(setOf("workspaceFileScopeId", "path", "options"), t.args.keys)
+        assertEquals(setOf("workspaceFileScopeId", "location", "options"), t.args.keys)
+        assertEquals("/w/a.png", t.args["location"]?.jsonObject?.get("path")?.jsonPrimitive?.content)
         assertEquals(JsonObject(emptyMap()), t.args["options"])
         assertArrayEquals(bytes, whole.value.data)
         assertEquals(300L, whole.value.bytes)
 
-        api.workspaceFileReadBytes("s", "img/b.png", WorkspaceByteReadOptions(baseFile = "docs/index.html"))
-        assertEquals("img/b.png", t.args["path"]?.jsonPrimitive?.content)
-        assertEquals("docs/index.html", t.args["options"]?.jsonObject?.get("baseFile")?.jsonPrimitive?.content)
+        api.workspaceFileReadBytes("s", WorkspaceLocation("img/b.png"), WorkspaceByteReadOptions(baseFile = "/w/docs/index.html"))
+        assertEquals("img/b.png", t.args["location"]?.jsonObject?.get("path")?.jsonPrimitive?.content)
+        assertEquals("/w/docs/index.html", t.args["options"]?.jsonObject?.get("baseFile")?.jsonPrimitive?.content)
 
-        api.workspaceFileReadBytes("s", "a.png", WorkspaceByteReadOptions(range = WorkspaceByteRange(offset = 10, length = 20)))
+        api.workspaceFileReadBytes("s", WorkspaceLocation("/w/a.png"), WorkspaceByteReadOptions(range = WorkspaceByteRange(offset = 10, length = 20)))
         assertEquals(20, t.args["options"]?.jsonObject?.get("range")?.jsonObject?.get("length")?.jsonPrimitive?.int)
     }
 
     @Test fun `any other refusal is reported rather than retried`() = runTest {
         val t = Transport(); val api = DshApiClient(t)
         t.answer = { _, rpcId -> refusal(rpcId, "workspace-file/not-found") }
-        val result = api.workspaceFileReadBytes("s", "gone.png") as RpcResult.Err
+        val result = api.workspaceFileReadBytes("s", WorkspaceLocation("/w/gone.png")) as RpcResult.Err
         assertEquals("workspace-file/not-found", result.error.code)
         assertEquals(1, t.calls.size)
     }

@@ -58,8 +58,8 @@ carrying it should be treated as a credential.
    `session/control`, `workspace/follow` and (when a session exists)
    `session/follow` as logical streams — logging every item as one NDJSON line for
    `DSH_SECONDS` seconds, then cancelling them.
-6. `POST /api/session/page` using the follow snapshot's `cursor` as `throughSeq`,
-   saved as `capture-output/session.page.json`. The call will not answer without
+6. `POST /api/session/events` using the follow snapshot's `cursor` as `throughSeq`,
+   saved as `capture-output/session.events.json`. The call will not answer without
    it, which is why this step depends on step 5.
 
 If the harness is not running, each step reports a graceful error and the script exits
@@ -73,7 +73,7 @@ All files live under `capture-output/` (root of the repo; already in `.gitignore
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
 | `session.list.json`       | `{"request": <client-request envelope>, "response": <server-response envelope>}`                |
 | `model.catalog.json`      | Same wrapper for the host-generation model catalog.                                             |
-| `session.page.json`       | Same wrapper for the first session's history page. Since harness 0.1.3 every record is a plain event; an `assistant/message` carries its compact `stream`, and a step that produced no message settles as `assistant/attempt`. |
+| `session.events.json`     | Same wrapper for the first session's history page. Since harness 0.1.3 every record is a plain event; an `assistant/message` carries its compact `stream`, and a step that produced no message settles as `assistant/attempt`. |
 | `commands.list.json`      | Same wrapper for the session's command catalog — the only live view of which commands declare `input.images`. |
 | `events.ndjson`           | One line per `$events` item. The first is the `ready` frame carrying the host facts.            |
 | `session.follow.ndjson`   | One line per follow item; the first is the complete opening snapshot, and its `projections` block is where `imageLimits` shows up. The stream is opened with `assistantStream: true`, so the snapshot also carries an `assistantStream` baseline and, while a turn runs, `assistant-stream` items (`start` / `chunk` / `end`) interleave with the durable events. Run the capture while the agent is answering to see them. |

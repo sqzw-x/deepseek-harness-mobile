@@ -66,6 +66,7 @@
     <string name="chat_copy_message">پیغام کاپی کریں</string>
     <string name="chat_branch_message">یہاں سے برانچ کریں</string>
     <string name="chat_queue_title">قطار میں موجود ٹرن</string>
+    <string name="chat_queue_resume">قطار جاری رکھیں</string>
     <string name="chat_queue_edit">ترمیم کریں</string>
     <string name="chat_queue_remove">ہٹائیں</string>
     <string name="chat_queue_steer">جاری ٹرن کی رہنمائی کریں</string>

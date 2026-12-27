@@ -24,6 +24,7 @@ import com.labteto.dshmobile.core.wire.dto.WorkspaceByteRange
 import com.labteto.dshmobile.core.wire.dto.WorkspaceByteReadOptions
 import com.labteto.dshmobile.core.wire.dto.WorkspaceCreateRequest
 import com.labteto.dshmobile.core.wire.dto.WorkspaceDeleteRequest
+import com.labteto.dshmobile.core.wire.dto.WorkspaceLocation
 import com.labteto.dshmobile.core.wire.dto.WorkspaceRenameRequest
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -159,7 +160,6 @@ class EndpointCatalogueConformanceTest {
         check("llm/listProviders", client.api.llmListProviders())
         check("llm/listConfigurableProviders", client.api.llmListConfigurableProviders())
         check("directoryPicker/list", client.api.hostListDirectory())
-        check("session/search", client.api.sessionSearch("conformance"))
         check("credentials/describe", client.api.credentialsDescribe(listOf("DEEPSEEK_API_KEY")))
 
         // Real creations, in a disposable home: a session id the rest of the calls can use.
@@ -169,6 +169,8 @@ class EndpointCatalogueConformanceTest {
         check("session/create", created)
         val sessionId = (created as? RpcResult.Ok)?.value?.sessionId
             ?: error("could not create a session to address the rest of the surface with")
+        val workspaceRoot = WorkspaceLocation(harness.workspacePath)
+        fun workspaceFile(name: String) = WorkspaceLocation(java.io.File(harness.workspacePath, name).absolutePath)
 
         // Session-addressed reads.
         check("commands/list", client.api.commandsList(sessionId))
@@ -178,19 +180,23 @@ class EndpointCatalogueConformanceTest {
         check("terminal/environment", client.api.terminalEnvironment(sessionId))
         check("terminal/shells", client.api.terminalShells(sessionId))
         check("terminal/list", client.api.terminalList(sessionId))
-        check("workspaceFiles/list", client.api.workspaceFileList(sessionId, "."))
-        check("workspaceFiles/stat", client.api.workspaceFileStat(sessionId, "."))
-        check("workspaceFiles/read", client.api.workspaceFileRead(sessionId, "missing.txt"))
+        check("workspaceFiles/list", client.api.workspaceFileList(sessionId, workspaceRoot))
+        check("workspaceFiles/stat", client.api.workspaceFileStat(sessionId, workspaceRoot))
+        check("workspaceFiles/read", client.api.workspaceFileRead(sessionId, workspaceFile("missing.txt")))
         // `readBytes` in each of the three shapes the file panel asks for: a whole file, a window,
-        // and a file named relative to another (harness 0.1.7 folded `readAll`/`readRelated` in).
-        check("workspaceFiles/readBytes", client.api.workspaceFileReadBytes(sessionId, "missing.txt"))
+        // and a file named relative to another. Harness 0.4.0 sends an explicit absolute location.
+        check("workspaceFiles/readBytes", client.api.workspaceFileReadBytes(sessionId, workspaceFile("missing.txt")))
         check(
             "workspaceFiles/readBytes (range)",
-            client.api.workspaceFileReadBytes(sessionId, "missing.txt", WorkspaceByteReadOptions(range = WorkspaceByteRange())),
+            client.api.workspaceFileReadBytes(sessionId, workspaceFile("missing.txt"), WorkspaceByteReadOptions(range = WorkspaceByteRange())),
         )
         check(
             "workspaceFiles/readBytes (baseFile)",
-            client.api.workspaceFileReadBytes(sessionId, "b.png", WorkspaceByteReadOptions(baseFile = "a.html")),
+            client.api.workspaceFileReadBytes(
+                sessionId,
+                WorkspaceLocation("b.png"),
+                WorkspaceByteReadOptions(baseFile = workspaceFile("a.html").path),
+            ),
         )
 
         // Session-addressed writes, aimed at things that do not exist.
@@ -266,10 +272,11 @@ class EndpointCatalogueConformanceTest {
         check("credentials/unset", client.api.credentialsUnset("CONFORMANCE_ONLY"))
 
         // The streams the app opens beyond `$events` and `session/control`, which have tests of
-        // their own. `job/list` and the file watch are harness 0.1.7 shapes.
+        // their own.
         client.mux.start()
         withTimeoutOrNull(STREAM_BUDGET_MS) { client.mux.awaitOpen() }
             ?: error("the mux did not open")
+        checkStream("session/searchStream", client.api.sessionSearchStreamArgs("conformance"))
         val jobs = checkStream(
             "job/list",
             buildJsonObject { put("request", WireJson.encodeToJsonElement(JobListRequest.serializer(), JobListRequest(sessionId))) },
@@ -286,10 +293,7 @@ class EndpointCatalogueConformanceTest {
         )
         checkStream(
             "workspaceFiles/changes",
-            buildJsonObject {
-                put("workspaceFileScopeId", JsonPrimitive(sessionId))
-                put("path", JsonPrimitive("."))
-            },
+            client.api.workspaceFileLocationArgs(sessionId, workspaceRoot),
         )
         checkStream(
             "workspace/follow",
@@ -305,7 +309,7 @@ class EndpointCatalogueConformanceTest {
     }
 
     /**
-     * A whole file comes back as its exact bytes, which on harness 0.1.7 means through the
+     * A whole file comes back as its exact bytes, which means through the
      * multipart answer rather than base64 in JSON. Every byte value is written so an encoding
      * mistake anywhere in the path (a charset, a text decode, a truncation at a zero byte) shows.
      */
@@ -316,19 +320,24 @@ class EndpointCatalogueConformanceTest {
         java.io.File(harness.workspacePath, "page.html").writeText("<img src=\"blob.bin\">")
         val created = client.api.sessionCreate(SessionCreateRequest(cwd = harness.workspacePath))
         val sessionId = (created as? RpcResult.Ok)?.value?.sessionId ?: error("no session: $created")
+        fun workspaceFile(name: String) = WorkspaceLocation(java.io.File(harness.workspacePath, name).absolutePath)
 
-        val whole = client.api.workspaceFileReadBytes(sessionId, "blob.bin")
+        val whole = client.api.workspaceFileReadBytes(sessionId, workspaceFile("blob.bin"))
         assertTrue("whole-file read failed: $whole", whole is RpcResult.Ok)
         assertArrayEquals(bytes, (whole as RpcResult.Ok).value.data)
         assertTrue(whole.value.eof)
 
         val window = client.api.workspaceFileReadBytes(
-            sessionId, "blob.bin", WorkspaceByteReadOptions(range = WorkspaceByteRange(offset = 256, length = 16)),
+            sessionId, workspaceFile("blob.bin"), WorkspaceByteReadOptions(range = WorkspaceByteRange(offset = 256, length = 16)),
         )
         assertTrue("windowed read failed: $window", window is RpcResult.Ok)
         assertArrayEquals(bytes.copyOfRange(256, 272), (window as RpcResult.Ok).value.data)
 
-        val related = client.api.workspaceFileReadBytes(sessionId, "blob.bin", WorkspaceByteReadOptions(baseFile = "page.html"))
+        val related = client.api.workspaceFileReadBytes(
+            sessionId,
+            WorkspaceLocation("blob.bin"),
+            WorkspaceByteReadOptions(baseFile = workspaceFile("page.html").path),
+        )
         assertTrue("relative read failed: $related", related is RpcResult.Ok)
         assertArrayEquals(bytes, (related as RpcResult.Ok).value.data)
     }

@@ -66,6 +66,7 @@
     <string name="chat_copy_message">বার্তা কপি করুন</string>
     <string name="chat_branch_message">এখান থেকে ব্রাঞ্চ করুন</string>
     <string name="chat_queue_title">কিউ করা টার্ন</string>
+    <string name="chat_queue_resume">কিউ আবার শুরু করুন</string>
     <string name="chat_queue_edit">এডিট করুন</string>
     <string name="chat_queue_remove">সরান</string>
     <string name="chat_queue_steer">চলমান টার্নে নির্দেশ দিন</string>

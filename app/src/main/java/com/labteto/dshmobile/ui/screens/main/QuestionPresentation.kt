@@ -11,7 +11,8 @@ internal fun questionWaitStatus(card: QuestionCardState): QuestionWaitStatus = w
     card.queued -> QuestionWaitStatus.Queued
     card.state == "continued" -> QuestionWaitStatus.Continued
     card.held -> QuestionWaitStatus.Held
-    card.focused && card.remainingMs != null -> QuestionWaitStatus.Paused
+    // A blocking deadline is held through the Host, not paused by focus locally.
+    card.focused && card.timeoutId == null && card.remainingMs != null -> QuestionWaitStatus.Paused
     card.remainingMs != null -> QuestionWaitStatus.Countdown
     else -> QuestionWaitStatus.Waiting
 }

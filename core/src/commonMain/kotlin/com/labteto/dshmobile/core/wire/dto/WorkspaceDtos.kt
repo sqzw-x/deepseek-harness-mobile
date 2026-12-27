@@ -12,7 +12,12 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class WorkspaceView(
     @SerialName("workspaceId") val workspaceId: String,
-    /** Canonical directory path (host-side realpath canon). */
+    /**
+     * Harness 0.4.0: the saved environment this Workspace owns; its main directory is [path].
+     * Optional so a 0.3.0 host's frames still decode.
+     */
+    @SerialName("defaultEnvironmentId") val defaultEnvironmentId: String? = null,
+    /** Main directory of the default environment (host-side realpath canon). */
     @SerialName("path") val path: String,
     /** Display title (defaults to the path basename at create). */
     @SerialName("title") val title: String,
@@ -22,6 +27,23 @@ data class WorkspaceView(
     @SerialName("createdAt") val createdAt: String,
     /** ISO-8601 last-mutation instant. */
     @SerialName("updatedAt") val updatedAt: String,
+)
+
+/** One saved environment projected by `workspace/follow` (harness 0.4.0). */
+@Serializable
+data class EnvironmentView(
+    @SerialName("environmentId") val environmentId: String,
+    /** Resources in order; the first is the main directory, where new Sessions start. */
+    @SerialName("resources") val resources: List<EnvironmentResource> = emptyList(),
+    @SerialName("createdAt") val createdAt: String = "",
+    @SerialName("updatedAt") val updatedAt: String = "",
+)
+
+/** One directory resource of an environment. */
+@Serializable
+data class EnvironmentResource(
+    @SerialName("kind") val kind: String,
+    @SerialName("path") val path: String? = null,
 )
 
 // ---- workspace.* request payloads ----

@@ -96,6 +96,9 @@ object EventClassification {
         "working-directory/change",
         // Harness 0.3.0: the same fact for the workspace root, which the folder label already shows.
         "workspace-root/change",
+        // Harness 0.4.0: which saved environment the Session follows. The host records it at the first
+        // turn; it grants nothing on its own and the current directory already shows the effect.
+        "environment/change",
         // Harness 0.2.1-alpha.3: every background bash/pwsh/subagent/workflow job is recorded when it
         // starts and when it settles. The tool card that started it and the Details jobs list
         // already carry both facts; as rows they were raw JSON after every background command.

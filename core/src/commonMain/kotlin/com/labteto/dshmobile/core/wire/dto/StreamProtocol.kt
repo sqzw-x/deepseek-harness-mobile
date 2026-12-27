@@ -436,6 +436,12 @@ data class ApprovalRequestEvent(
 data class AskUserQuestionRequestEvent(
     @SerialName("questions") val questions: List<AskUserQuestionItem> = emptyList(),
     val wait: QuestionWait? = null,
+    /**
+     * Harness 0.4.0's blocking deadline: a single `{ id }` handle observed through
+     * `userQuestions/watchTimeout` and permanently cancelled through `userQuestions/holdTimeout`.
+     * Exclusive with [wait]; the asker waits for the waterfall and the Host expires it.
+     */
+    val timeout: QuestionTimeout? = null,
 )
 
 /**

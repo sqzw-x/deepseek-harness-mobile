@@ -545,6 +545,19 @@ internal fun QueueDock(
                 variant = DsButtonVariant.Ghost,
                 size = DsButtonSize.Small,
             )
+        } else if (!blocked) {
+            // Harness 0.4.0: an idle Agent with queued input waits for `session/resumeQueue`;
+            // sending normally would insert another message instead of waking the agent in order.
+            DsButton(
+                text = stringResource(R.string.chat_queue_resume),
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    scope.launch { try { store.resumeQueue(sessionId) } finally { busy = false } }
+                },
+                variant = DsButtonVariant.Ghost,
+                size = DsButtonSize.Small,
+            )
         } else {
             Text(
                 stringResource(R.string.chat_composer_steer_idle),

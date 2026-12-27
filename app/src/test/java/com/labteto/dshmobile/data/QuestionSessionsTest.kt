@@ -167,4 +167,35 @@ class QuestionSessionsTest {
         assertEquals("continued", owner.cards.value.single().state)
         owner.reset(); assertTrue(owner.cards.value.isEmpty()); mux.close()
     }
+
+    @Test fun `blocking timeout observes the deadline, holds through the host and ends on answer or cancel`() = runTest {
+        val transport = Transport(); val api = DshApiClient(transport); val mux = mux(500)
+        val owner = QuestionSessions(backgroundScope, { api }, { mux }, { "generation" }, { testScheduler.currentTime })
+        val request = AskUserQuestionRequestEvent(questions, timeout = QuestionTimeout("deadline"))
+        owner.requested("s", "event", request)
+        val key = "s/timeout:deadline"
+        assertEquals(key, owner.cards.value.single().key)
+        assertEquals("deadline", owner.cards.value.single().timeoutId)
+        assertTrue(owner.cards.value.single().ready)
+        runCurrent()
+        assertEquals(500L, owner.cards.value.single().remainingMs)
+
+        owner.focus(key, true); runCurrent()
+        assertEquals("/api/userQuestions/holdTimeout", transport.calls.single().first)
+        val hold = transport.calls.single().second.getValue("payload").jsonObject
+        assertEquals("deadline", hold.getValue("args").jsonObject["id"]?.jsonPrimitive?.content)
+        assertTrue(owner.cards.value.single().held)
+        assertNull(owner.cards.value.single().remainingMs)
+        assertTrue(owner.cards.value.single().ready)
+
+        assertNull(owner.answer(key, AskUserQuestionAnswer(listOf(AskUserQuestionAnswerItem("q", listOf("Yes"))))))
+        assertTrue(owner.cards.value.isEmpty())
+        assertEquals("/api/\$events/result", transport.calls.last().first)
+
+        owner.requested("s", "event-2", request)
+        assertEquals(key, owner.cards.value.single().key)
+        owner.cancelled("event-2")
+        assertTrue(owner.cards.value.isEmpty())
+        owner.reset(); mux.close()
+    }
 }

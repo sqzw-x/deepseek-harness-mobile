@@ -1,7 +1,10 @@
 package com.labteto.dshmobile.ui.screens.main
 
+import com.labteto.dshmobile.core.session.WorkspaceRoot
+import com.labteto.dshmobile.core.wire.dto.WorkspaceLocation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -93,5 +96,27 @@ class WorkspacePathsTest {
         val opened = workspaceChildPath(directory, "README.md")
         assertEquals("README.md", opened)
         assertFalse(opened.startsWith("/"))
+    }
+
+    @Test
+    fun `panel paths resolve against an absolute workspace root`() {
+        assertEquals("/work/README.md", workspaceAbsolutePath("/work", "README.md"))
+        assertEquals("/work", workspaceAbsolutePath("/work", "."))
+        assertEquals("/work", workspaceAbsolutePath("/work", ""))
+        assertEquals("/work/a.txt", workspaceAbsolutePath("/work", "/work/a.txt"))
+        assertEquals("/a.txt", workspaceAbsolutePath("/", "a.txt"))
+        assertEquals("G:/work/README.md", workspaceAbsolutePath("G:\\work", "README.md"))
+        assertEquals("G:/", workspaceAbsolutePath("G:", "."))
+        assertEquals("//server/share/README.md", workspaceAbsolutePath("//server/share", "README.md"))
+        assertNull(workspaceAbsolutePath(".", "README.md"))
+        assertNull(workspaceAbsolutePath("work", "README.md"))
+        assertNull(workspaceAbsolutePath(null, "README.md"))
+    }
+
+    @Test
+    fun `a workspace location carries the Session execution host`() {
+        assertEquals(WorkspaceLocation("/work/README.md"), workspaceLocation(WorkspaceRoot("/work"), "README.md"))
+        assertEquals(WorkspaceLocation("/srv/work/x", "build"), workspaceLocation(WorkspaceRoot("/srv/work", "build"), "x"))
+        assertNull(workspaceLocation(null, "README.md"))
     }
 }

@@ -4,8 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.core.session.WorkspaceRoot
 import com.labteto.dshmobile.core.wire.DshApiClient
 import com.labteto.dshmobile.core.wire.RpcResult
+import com.labteto.dshmobile.core.wire.dto.WorkspaceLocation
 import com.labteto.dshmobile.core.wire.dto.WorkspaceByteRange
 import com.labteto.dshmobile.core.wire.dto.WorkspaceByteReadOptions
 import com.labteto.dshmobile.core.wire.dto.WorkspaceFileRange
@@ -14,6 +16,7 @@ import com.labteto.dshmobile.data.SessionStore
 import com.labteto.dshmobile.ui.screens.main.ComposerKey
 import com.labteto.dshmobile.ui.screens.main.PreviewTab
 import com.labteto.dshmobile.ui.screens.main.requireValue
+import com.labteto.dshmobile.ui.screens.main.workspaceLocation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +50,7 @@ internal class PreviewLoader(
     private val store: SessionStore,
     private val key: ComposerKey,
     private val tab: PreviewTab,
+    private val root: WorkspaceRoot?,
     private val context: Context,
     private val scope: CoroutineScope,
     private val onDirectory: () -> Unit,
@@ -79,7 +83,8 @@ internal class PreviewLoader(
 
     private suspend fun run(more: Boolean) {
         val api = store.apiForHost(key.host) ?: error(context.getString(R.string.common_offline))
-        val statResult = api.workspaceFileStat(key.sessionId, tab.path)
+        val location = workspaceLocation(root, tab.path) ?: error(context.getString(R.string.panel_failed))
+        val statResult = api.workspaceFileStat(key.sessionId, location)
         // A reference guessed to be a file that names a folder (`.github`): browse it.
         if (statResult is RpcResult.Err && statResult.error.code == "workspace-file/not-regular-file" &&
             ((statResult.error.details as? JsonObject)?.get("kind") as? JsonPrimitive)?.content == "directory"
@@ -118,7 +123,7 @@ internal class PreviewLoader(
 
     private suspend fun readHead(api: DshApiClient): ByteArray =
         api.workspaceFileReadBytes(
-            key.sessionId, tab.path, WorkspaceByteReadOptions(range = WorkspaceByteRange(0, HEAD_BYTES)),
+            key.sessionId, location(), WorkspaceByteReadOptions(range = WorkspaceByteRange(0, HEAD_BYTES)),
         ).requireValue().data
 
     private suspend fun loadBytes(api: DshApiClient, stat: WorkspaceFileStat) {
@@ -127,7 +132,7 @@ internal class PreviewLoader(
             tab.tooLarge = true
             return
         }
-        val result = api.workspaceFileReadBytes(key.sessionId, tab.path)
+        val result = api.workspaceFileReadBytes(key.sessionId, location())
         if (result is RpcResult.Err && looksTooLarge(result.error.code, result.error.message)) {
             tab.tooLarge = true
             return
@@ -149,7 +154,7 @@ internal class PreviewLoader(
             tab.tooLarge = true
             return
         }
-        val result = api.workspaceFileReadBytes(key.sessionId, tab.path)
+        val result = api.workspaceFileReadBytes(key.sessionId, location())
         if (result is RpcResult.Err && looksTooLarge(result.error.code, result.error.message)) {
             tab.tooLarge = true
             return
@@ -166,7 +171,7 @@ internal class PreviewLoader(
 
     private suspend fun loadPage(api: DshApiClient, stat: WorkspaceFileStat, more: Boolean, changed: Boolean) {
         if (tab.tooLarge || (tab.text != null && !more)) return
-        val read = api.workspaceFileRead(key.sessionId, tab.path, WorkspaceFileRange(tab.nextLine))
+        val read = api.workspaceFileRead(key.sessionId, location(), WorkspaceFileRange(tab.nextLine))
         // 0.3.0 refuses to decode a file it cannot prove is UTF-8. Show the bytes instead of
         // failing the tab: the kind sniff behind `detectFileType` is a guess, and this is the host
         // telling us the guess was wrong rather than the file being unreadable.
@@ -224,7 +229,7 @@ internal class PreviewLoader(
         var offset = 0L
         while (true) {
             val data = api.workspaceFileReadBytes(
-                key.sessionId, tab.path, WorkspaceByteReadOptions(range = WorkspaceByteRange(offset, SAVE_WINDOW)),
+                key.sessionId, location(), WorkspaceByteReadOptions(range = WorkspaceByteRange(offset, SAVE_WINDOW)),
             ).requireValue()
             if (version != null && data.version != version) error(context.getString(R.string.panel_changed))
             if (data.data.isEmpty()) break
@@ -233,4 +238,7 @@ internal class PreviewLoader(
             if (data.eof) break
         }
     }
+
+    private fun location(): WorkspaceLocation =
+        workspaceLocation(root, tab.path) ?: error(context.getString(R.string.panel_failed))
 }

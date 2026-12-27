@@ -3,7 +3,7 @@ package com.labteto.dshmobile.mockharness
 import kotlinx.serialization.json.*
 import java.util.concurrent.ConcurrentHashMap
 
-/** Stateful, credential-free fixtures for the panel contracts, at harness 0.1.7. Never runs a shell. */
+/** Stateful, credential-free fixtures for the panel contracts, at harness 0.4.0. Never runs a shell. */
 class PanelScenario(private val harness: MockHarness) {
     val archived = mutableSetOf("archived-demo")
     val feedback = ConcurrentHashMap<String, JsonObject>()
@@ -25,6 +25,13 @@ class PanelScenario(private val harness: MockHarness) {
     val terminalInputs = mutableListOf<String>()
     private var revision = 0
     private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
+    private val workspaceRoot = "/workspace"
+    private fun locationPath(request: JsonObject): String =
+        request.getValue("location").jsonObject.string("path")
+    private fun fixturePath(location: String): String {
+        val path = location.removePrefix("./")
+        return if (path == workspaceRoot || path == "." || path.isEmpty()) "" else path.removePrefix("$workspaceRoot/").trimStart('/')
+    }
     private fun ok(value: JsonElement) = buildJsonObject { put("ok", true); put("value", value) }
     private fun conflict(current: JsonObject?) = buildJsonObject {
         put("ok", false); putJsonObject("error") { put("code", "version-conflict"); put("current", current ?: JsonNull) }
@@ -63,7 +70,11 @@ class PanelScenario(private val harness: MockHarness) {
                 else { feedback.remove(key); ok(buildJsonObject { put("absent", true) }) }
             }
         }
-        harness.remote("workspaceFiles", "list", setOf("workspaceFileScopeId", "path")) {
+        harness.remote("workspaceFiles", "list", setOf("workspaceFileScopeId", "location")) { request ->
+            val location = locationPath(request)
+            if (location.trimEnd('/') != workspaceRoot) {
+                throw MockHarness.RemoteFailure("workspace-file/not-found", "\"$location\" not found")
+            }
             buildJsonObject {
                 put("path", ""); put("truncated", false)
                 put("entries", JsonArray(files.entries.sortedBy { it.key }.map { (name, bytes) ->
@@ -72,9 +83,9 @@ class PanelScenario(private val harness: MockHarness) {
             }
         }
         for (method in listOf("stat", "read")) {
-            val args = setOf("workspaceFileScopeId", "path") + if (method == "read") setOf("range") else emptySet()
+            val args = setOf("workspaceFileScopeId", "location") + if (method == "read") setOf("range") else emptySet()
             harness.remote("workspaceFiles", method, args) { request ->
-                val path = request.string("path").removePrefix("./")
+                val path = fixturePath(locationPath(request))
                 val bytes = files[path] ?: throw MockHarness.RemoteFailure("workspace-file/not-found", "\"$path\" not found")
                 buildJsonObject {
                     put("absolutePath", "/workspace/$path"); put("bytes", bytes.size); put("version", bytes.contentHashCode().toString())
@@ -89,13 +100,21 @@ class PanelScenario(private val harness: MockHarness) {
                 }
             }
         }
-        // Harness 0.1.7: one binary read with `options` (a byte window, and a base file to resolve a
-        // relative path against), answered as multipart. `readAll` and `readRelated` are gone.
-        harness.binaryRemote("workspaceFiles", "readBytes", setOf("workspaceFileScopeId", "path", "options")) { request ->
+        // One binary read with `options` (a byte window, and an absolute base file to resolve a
+        // relative target against), answered as multipart.
+        harness.binaryRemote("workspaceFiles", "readBytes", setOf("workspaceFileScopeId", "location", "options")) { request ->
             val options = request.getValue("options").jsonObject
             val base = options["baseFile"]?.jsonPrimitive?.content
-            val requested = request.string("path").removePrefix("./")
-            val path = if (base == null) requested else (base.substringBeforeLast('/', "") + "/" + requested).removePrefix("/")
+            val requested = locationPath(request).removePrefix("./")
+            val path = when {
+                base == null -> fixturePath(requested)
+                // A relative target is joined to the base file's directory; the base is absolute.
+                requested.startsWith("/") -> fixturePath(requested)
+                else -> {
+                    val baseDirectory = fixturePath(base).substringBeforeLast('/', "")
+                    if (baseDirectory.isEmpty()) requested.trimStart('/') else "$baseDirectory/$requested"
+                }
+            }
             val bytes = files[path] ?: throw MockHarness.RemoteFailure("workspace-file/not-found", "\"$path\" not found")
             val range = options["range"] as? JsonObject
             val offset = range?.get("offset")?.jsonPrimitive?.int ?: 0
@@ -152,6 +171,24 @@ class PanelScenario(private val harness: MockHarness) {
                 Json.parseToJsonElement("""{"type":"output","chunks":[{"at":0,"text":"PASS  a.test\n","channel":"stdout"}],"next":12}"""),
             )
         }
+        harness.onStream("session/searchStream") { args ->
+            val request = args["request"] as? JsonObject
+                ?: throw MockHarness.ArgumentsInvalid("typert gateway: session/searchStream: args fields do not match the descriptor: missing \"request\"")
+            request.string("query")
+            request["archived"]?.jsonPrimitive?.content
+            listOf(
+                buildJsonObject {
+                    put("type", "matches")
+                    put("items", JsonArray(listOf(buildJsonObject {
+                        put("sessionId", "s"); put("field", "prompt"); put("snippet", "needle hit")
+                        put("highlights", JsonArray(emptyList()))
+                    })))
+                },
+                buildJsonObject {
+                    put("type", "done"); put("hasMore", false); put("available", true); put("complete", true)
+                },
+            )
+        }
         val shell = Json.parseToJsonElement("""{"path":"/mock/sh","args":[],"name":"Fixture shell"}""")
         harness.remote("terminal", "environment", setOf("agentId")) {
             Json.parseToJsonElement("""{"cwd":"/workspace","maxInputBytes":4096,"maxCols":240,"maxRows":100,"scrollback":1000}""")
@@ -197,11 +234,11 @@ class PanelScenario(private val harness: MockHarness) {
             terminals[key] = info
             listOf(buildJsonObject { put("type", "snapshot"); put("sequence", 0); put("screen", "Fixture terminal\r\n$ "); put("info", info) })
         }
-        // Harness 0.1.7 watches one named target per stream, and refuses the old workspace-wide form.
+        // Harness 0.4.0 watches one explicit location per stream, and requires the location object.
         harness.onStream("workspaceFiles/changes") { args ->
-            if ("path" !in args) {
+            if ("location" !in args) {
                 throw MockHarness.ArgumentsInvalid(
-                    "typert gateway: workspaceFiles/changes: args fields do not match the descriptor: missing \"path\"",
+                    "typert gateway: workspaceFiles/changes: args fields do not match the descriptor: missing \"location\"",
                 )
             }
             listOf(buildJsonObject { put("kind", "ready") })

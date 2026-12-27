@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.data.SessionStore
+import com.labteto.dshmobile.core.session.WorkspaceRoot
 import com.labteto.dshmobile.ui.components.DsButton
 import com.labteto.dshmobile.ui.components.DsButtonSize
 import com.labteto.dshmobile.ui.components.DsButtonVariant
@@ -48,6 +49,7 @@ internal fun PreviewBody(
     store: SessionStore,
     key: ComposerKey,
     tab: PreviewTab,
+    root: WorkspaceRoot?,
     loader: PreviewLoader,
     surface: PreviewSurface,
     actions: PreviewActions,
@@ -85,7 +87,7 @@ internal fun PreviewBody(
                     action = { SaveCopyButton(actions) },
                 )
                 type == null -> if (full || typeFromName(tab.path)?.source == PreviewSource.Bytes) ImageSkeleton(fill) else SourceSkeleton(fill)
-                else -> Rendered(store, key, tab, loader, type, surface, actions, viewer, fill)
+                else -> Rendered(store, key, tab, root, loader, type, surface, actions, viewer, fill)
             }
         }
         if (pagedText) PagedFooter(tab, loader)
@@ -98,6 +100,7 @@ private fun Rendered(
     store: SessionStore,
     key: ComposerKey,
     tab: PreviewTab,
+    root: WorkspaceRoot?,
     loader: PreviewLoader,
     type: FileType,
     surface: PreviewSurface,
@@ -158,21 +161,21 @@ private fun Rendered(
                     CodeSurface(text, "md", tab, surface, "md-source", modifier, find = find, onNearEnd = nearEnd)
                 } else {
                     PreviewFrame(modifier, framed = !full) {
-                        MarkdownPageView(store, key, tab, text, full)
+                        MarkdownPageView(store, key, tab, root, text, full)
                     }
                 }
                 PreviewKind.Html -> if (mode == PreviewModes.Source) {
                     CodeSurface(text, "html", tab, surface, "html-source", modifier, find = find, onNearEnd = nearEnd)
                 } else {
                     PreviewFrame(modifier, framed = !full) {
-                        SandboxedWebView(store, key, tab.path, text, "text/html", zoomable = full)
+                        SandboxedWebView(store, key, tab.path, root, text, "text/html", zoomable = full)
                     }
                 }
                 PreviewKind.Svg -> if (mode == PreviewModes.Source) {
                     CodeSurface(text, "xml", tab, surface, "svg-source", modifier, find = find, onNearEnd = nearEnd)
                 } else {
                     PreviewFrame(modifier, framed = !full) {
-                        SandboxedWebView(store, key, tab.path, remember(text) { svgPage(text) }, "text/html", zoomable = full)
+                        SandboxedWebView(store, key, tab.path, root, remember(text) { svgPage(text) }, "text/html", zoomable = full)
                     }
                 }
                 PreviewKind.Table -> if (mode == PreviewModes.Raw) {

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.core.session.WorkspaceRoot
 import com.labteto.dshmobile.data.SessionStore
 import com.labteto.dshmobile.ui.components.rememberCopier
 import com.labteto.dshmobile.ui.components.rememberDsHaptics
@@ -37,6 +38,7 @@ internal fun DocumentPreview(
     store: SessionStore,
     key: ComposerKey,
     tab: PreviewTab,
+    root: WorkspaceRoot?,
     modifier: Modifier,
     onClose: () -> Unit,
     onDirectory: () -> Unit,
@@ -46,11 +48,11 @@ internal fun DocumentPreview(
     val haptics = rememberDsHaptics()
     val copy = rememberCopier()
     val directory by rememberUpdatedState(onDirectory)
-    val loader = remember(tab, store, key) {
-        PreviewLoader(store, key, tab, context, scope) { directory() }
+    val loader = remember(tab, store, key, root) {
+        PreviewLoader(store, key, tab, root, context, scope) { directory() }
     }
-    LaunchedEffect(tab) { loader.load() }
-    LaunchedEffect(tab.stat) { if (tab.stat == null) loader.load() }
+    LaunchedEffect(tab, root) { loader.load() }
+    LaunchedEffect(tab.stat, root) { if (tab.stat == null) loader.load() }
 
     val saved = stringResource(R.string.preview_saved)
     val saveFailed = stringResource(R.string.preview_save_failed)
@@ -89,6 +91,7 @@ internal fun DocumentPreview(
             store = store,
             key = key,
             tab = tab,
+            root = root,
             loader = loader,
             surface = PreviewSurface.Inline,
             actions = actions,
@@ -102,6 +105,7 @@ internal fun DocumentPreview(
             store = store,
             key = key,
             tab = tab,
+            root = root,
             loader = loader,
             actions = actions,
             commands = commands,

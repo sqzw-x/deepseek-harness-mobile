@@ -3,6 +3,7 @@ package com.labteto.dshmobile.core.wire.dto
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
@@ -10,7 +11,7 @@ import kotlinx.serialization.json.contentOrNull
  * Sessions-domain DTOs, ported from `packages/api/session-controller/src/types.ts`,
  * `packages/attachment/attachment/src/types.ts` and `packages/client/file-upload/src/types.ts`
  * (v0.1.3-alpha.1). Includes the request/response values of the `session` namespace methods
- * (list/search/create/rename/fork/selectModel/prompt/attachment/updateQueue/cancel), the
+ * (list/searchStream/events/create/rename/fork/selectModel/resumeQueue/prompt/attachment/updateQueue/cancel), the
  * model-catalog shapes, and the image and file attachment shapes.
  */
 
@@ -217,18 +218,56 @@ data class SessionListRequest(
     @SerialName("cursor") val cursor: String? = null,
 )
 
-/** Request payload of `session.search`. */
+
+/**
+ * Request of the streamed `session/searchStream` Remote (harness 0.4.0; it replaced the unary
+ * `session/search`). `archived` selects which archived Sessions are searched; the app sends
+ * `include` to keep the rows the removed endpoint returned.
+ */
 @Serializable
-data class SessionSearchRequest(
+data class SessionSearchStreamRequest(
     @SerialName("query") val query: String,
+    @SerialName("archived") val archived: String? = null,
 )
 
-/** One session-content search result. */
+/** One ranked session-content search hit. */
 @Serializable
 data class SessionSearchItem(
     @SerialName("sessionId") val sessionId: String,
-    /** Plain-text excerpt around the strongest matching visible message. */
+    /** Latest title the search index holds for the Session, when it has one. */
+    @SerialName("title") val title: String? = null,
+    /** Plain-text excerpt around the strongest matching message. */
     @SerialName("snippet") val snippet: String,
+    /** Field the excerpt comes from (`title`, `prompt`, ...); absent on an older host. */
+    @SerialName("field") val field: String? = null,
+    /** UTF-16 match intervals inside [snippet]; the app renders the plain excerpt. */
+    @SerialName("highlights") val highlights: List<JsonElement> = emptyList(),
+)
+
+/**
+ * One frame of `session/searchStream`: ranked `matches` batches followed by one `done` frame.
+ * `available:false` means this deployment has no full-text index (not an error).
+ */
+@Serializable
+data class SessionSearchFrame(
+    @SerialName("type") val type: String,
+    @SerialName("items") val items: List<SessionSearchItem> = emptyList(),
+    @SerialName("hasMore") val hasMore: Boolean = false,
+    @SerialName("available") val available: Boolean = true,
+    @SerialName("complete") val complete: Boolean = true,
+    @SerialName("progress") val progress: JsonObject? = null,
+)
+
+/** Request of `session/resumeQueue` (harness 0.4.0): wake an idle Agent to consume its queue. */
+@Serializable
+data class SessionResumeQueueRequest(
+    @SerialName("sessionId") val sessionId: String,
+)
+
+/** Value of `session/resumeQueue`; idempotent when already running or the queue is empty. */
+@Serializable
+data class SessionResumeQueueValue(
+    @SerialName("accepted") val accepted: Boolean = true,
 )
 
 /** Request payload of `session.create` (at most one of workspaceId / cwd). */
@@ -320,6 +359,8 @@ data class ImageAttachmentRef(
     @SerialName("name") val name: String? = null,
     /** Pixel size of the upload before the host normalized it; absent when nothing was scaled. */
     @SerialName("originalDimensions") val originalDimensions: ImageDimensions? = null,
+    /** Logical dimensions of the full image; harness 0.4.0 preserves it without verification. */
+    @SerialName("coordinateSpace") val coordinateSpace: ImageDimensions? = null,
 )
 
 /**
@@ -400,13 +441,6 @@ data class SessionCancelRequest(
 @Serializable
 data class SessionListValue(
     @SerialName("items") val items: List<SessionSummary> = emptyList(),
-)
-
-/** Value of `session.search`. */
-@Serializable
-data class SessionSearchValue(
-    @SerialName("items") val items: List<SessionSearchItem> = emptyList(),
-    @SerialName("hasMore") val hasMore: Boolean,
 )
 
 /** Value of `session.create`. */

@@ -172,7 +172,7 @@ data class WorkspaceSessionActiveDetails(
 
 /**
  * The `options` argument of `workspaceFiles/readBytes`: omit [range] for the whole file, and set
- * [baseFile] to resolve a relative path from that file's directory.
+ * [baseFile] (absolute, harness 0.4.0) to resolve a relative target path from that file's directory.
  */
 @Serializable
 data class WorkspaceByteReadOptions(

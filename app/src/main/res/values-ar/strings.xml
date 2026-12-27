@@ -66,6 +66,7 @@
     <string name="chat_copy_message">نسخ الرسالة</string>
     <string name="chat_branch_message">تفريع من هنا</string>
     <string name="chat_queue_title">الجولات في قائمة الانتظار</string>
+    <string name="chat_queue_resume">استئناف قائمة الانتظار</string>
     <string name="chat_queue_edit">تعديل</string>
     <string name="chat_queue_remove">إزالة</string>
     <string name="chat_queue_steer">توجيه الجولة الجارية</string>

@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.core.session.WorkspaceRoot
+import com.labteto.dshmobile.core.session.workspaceRootOf
 import com.labteto.dshmobile.core.wire.RpcResult
 import com.labteto.dshmobile.core.wire.dto.WorkspaceDirectoryEntry
 import com.labteto.dshmobile.core.wire.dto.WorkspaceDirectoryListing
@@ -107,10 +109,23 @@ internal fun WorkspacePanels(
     onDismiss: () -> Unit,
     /** Mentions a held file in the composer; null for a workspace with no composer to mention into. */
     onMention: ((String, Boolean) -> Unit)? = null,
+    /** The open Session's effective directory and execution host, when the caller has its projections. */
+    root: WorkspaceRoot? = null,
+    rootSessionId: String? = null,
 ) {
     val colors = DsTheme.colors
     val sessions by store.sessions.collectAsStateWithLifecycle()
+    val workspaces by store.workspaces.collectAsStateWithLifecycle()
     val cwd = sessions.firstOrNull { it.sessionId == state.key.sessionId }?.cwd
+    // The panel outlives a session switch by key, so the caller's root is only trusted for its own
+    // Session; otherwise resolve the absolute root from the row's directory or its Workspace.
+    val panelRoot = remember(root, rootSessionId, sessions, workspaces, state.key.sessionId) {
+        if (root != null && rootSessionId == state.key.sessionId) root else {
+            val fallback = cwd?.takeIf { it.isNotBlank() }
+                ?: workspaces.firstOrNull { state.key.sessionId in it.sessionIds }?.path
+            workspaceRootOf(null, fallback)
+        }
+    }
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
@@ -139,7 +154,7 @@ internal fun WorkspacePanels(
     DsFullScreenDialog(onDismissRequest = back) {
         WorkspaceTopBar(
             title = stringResource(R.string.panel_workspace),
-            subtitle = cwd,
+            subtitle = panelRoot?.path ?: cwd,
             onBack = back,
             searchVisible = state.section == 0,
             searchOpen = searchOpen,
@@ -158,6 +173,7 @@ internal fun WorkspacePanels(
             WorkspacePanelBody(
                 store = store,
                 state = state,
+                root = panelRoot,
                 modifier = Modifier.fillMaxSize(),
                 onMention = onMention,
                 searchOpen = searchOpen,
@@ -228,6 +244,7 @@ internal fun WorkspacePanelBody(
     store: SessionStore,
     state: PanelState,
     modifier: Modifier = Modifier,
+    root: WorkspaceRoot? = null,
     onMention: ((String, Boolean) -> Unit)? = null,
     searchOpen: Boolean = false,
     query: String = "",
@@ -256,7 +273,8 @@ internal fun WorkspacePanelBody(
         scope.launch {
             try {
                 val api = store.apiForHost(key.host) ?: error(context.getString(R.string.common_offline))
-                when (val result = api.workspaceFileList(key.sessionId, directory)) {
+                val location = workspaceLocation(root, directory) ?: error(context.getString(R.string.panel_failed))
+                when (val result = api.workspaceFileList(key.sessionId, location)) {
                     is RpcResult.Ok -> {
                         state.listing = result.value
                         // Adopt the host's canonical workspace-relative directory. Empty is the
@@ -280,16 +298,12 @@ internal fun WorkspacePanelBody(
     }
     // Keyed on the directory and on a missing listing too: `browse()` clears the listing and may
     // set a new directory, and either must fetch even though the session is unchanged.
-    LaunchedEffect(key, state.directory, state.listing == null) { if (state.listing == null) listDirectory(state.directory) }
+    LaunchedEffect(key, root, state.directory, state.listing == null) { if (state.listing == null) listDirectory(state.directory) }
     // Invalidate previews when the host reports a file observation. OS-only changes are checked
-    // by stat each time a tab opens and by the explicit Refresh action.
-    //
-    // Harness 0.1.7 watches one named target per stream rather than the whole workspace, so each
-    // open preview gets a watch of its own; the set follows the tabs. A 0.1.6 host refuses the
-    // `path` argument and is watched workspace-wide instead, once.
+    // by stat each time a tab opens and by the explicit Refresh action. Harness 0.4.0 watches an
+    // absolute location on the Session's host, so each open preview gets a watch of its own.
     val mux = store.muxForHost(key.host)
     val watched = state.previews.map { it.path }.distinct()
-    var workspaceWide by remember(key, mux) { mutableStateOf(false) }
     fun invalidate(raw: kotlinx.serialization.json.JsonElement) {
         val frame = com.labteto.dshmobile.core.wire.decodeFromJsonElement(com.labteto.dshmobile.core.wire.dto.WorkspaceFileWatchFrame.serializer(), raw)
         frame.change?.let { change ->
@@ -298,31 +312,18 @@ internal fun WorkspacePanelBody(
             }
         }
     }
-    if (mux != null && !workspaceWide) {
+    if (mux != null) {
         watched.forEach { path -> key(path) {
-            LaunchedEffect(key, mux, path) {
+            LaunchedEffect(key, mux, path, root) {
+                val location = workspaceLocation(root, path) ?: return@LaunchedEffect
+                val api = store.apiForHost(key.host) ?: return@LaunchedEffect
                 try {
-                    mux.openStream("workspaceFiles/changes", kotlinx.serialization.json.buildJsonObject {
-                        put("workspaceFileScopeId", kotlinx.serialization.json.JsonPrimitive(key.sessionId))
-                        put("path", kotlinx.serialization.json.JsonPrimitive(path))
-                    }).collect { invalidate(it) }
+                    mux.openStream("workspaceFiles/changes", api.workspaceFileLocationArgs(key.sessionId, location))
+                        .collect { invalidate(it) }
                 } catch (e: CancellationException) { throw e }
-                catch (e: com.labteto.dshmobile.core.wire.RemoteStreamException) {
-                    if (e.error.code == "gateway/arguments-invalid") workspaceWide = true
-                }
                 catch (_: Exception) { /* File reads remain available without the optional observation feed. */ }
             }
         } }
-    }
-    if (mux != null && workspaceWide) {
-        LaunchedEffect(key, mux) {
-            try {
-                mux.openStream("workspaceFiles/changes", kotlinx.serialization.json.buildJsonObject {
-                    put("workspaceFileScopeId", kotlinx.serialization.json.JsonPrimitive(key.sessionId))
-                }).collect { invalidate(it) }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* As above: the feed is an optimisation, not a dependency. */ }
-        }
     }
     // A link in a previewed document is relative to that document, folders as much as files.
     fun resolve(path: String) = activeDocument?.let { com.labteto.dshmobile.core.session.resolvePreviewReference(it, path) } ?: path
@@ -367,7 +368,7 @@ internal fun WorkspacePanelBody(
                     changedFiles = changedFiles,
                     onOpenChanged = { state.open(it) },
                 )
-                1 -> PreviewSection(store, key, state, Modifier.weight(1f))
+                1 -> PreviewSection(store, key, state, root, Modifier.weight(1f))
                 2 -> TerminalPanel(store, state, Modifier.weight(1f))
             }
         }
@@ -698,7 +699,7 @@ private fun ErrorNotice(message: String, onRetry: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun PreviewSection(store: SessionStore, key: ComposerKey, state: PanelState, modifier: Modifier = Modifier) {
+private fun PreviewSection(store: SessionStore, key: ComposerKey, state: PanelState, root: WorkspaceRoot?, modifier: Modifier = Modifier) {
     if (state.previews.isEmpty()) {
         EmptyHero(
             headline = stringResource(R.string.panel_preview_empty),
@@ -724,7 +725,7 @@ private fun PreviewSection(store: SessionStore, key: ComposerKey, state: PanelSt
         val preview = state.previews[index]
         key(preview) {
             DocumentPreview(
-                store, key, preview, Modifier.weight(1f),
+                store, key, preview, root, Modifier.weight(1f),
                 onClose = {
                     state.previews.removeAt(index)
                     state.selectedPreview = (index - 1).coerceAtLeast(0)

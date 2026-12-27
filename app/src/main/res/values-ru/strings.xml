@@ -66,6 +66,7 @@
     <string name="chat_copy_message">Скопировать сообщение</string>
     <string name="chat_branch_message">Создать ветку отсюда</string>
     <string name="chat_queue_title">Ходы в очереди</string>
+    <string name="chat_queue_resume">Возобновить очередь</string>
     <string name="chat_queue_edit">Изменить</string>
     <string name="chat_queue_remove">Убрать</string>
     <string name="chat_queue_steer">Направить текущий ход</string>

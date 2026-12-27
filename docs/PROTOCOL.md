@@ -4,10 +4,57 @@ What DSH Mobile speaks, in one page. Authoritative shapes live in the harness
 repository — `packages/api/*/src/types.ts`,
 `packages/api/gateway/src/stream-protocol.ts`, `packages/llm/llm/src/assistant-stream.ts`
 and `packages/client/file-upload/src/*` — and this document records the
-subset the app implements, against harness **0.2.2-rc.1**. New management and
-question surfaces are additive. Where 0.1.7 changed a shape the app still reads the
-0.1.6 one too; [0.12.0 contract additions](#0120-contract-additions-harness-017)
-lists both.
+subset the app implements, against harness **0.4.0-rc.1**. New management and
+question surfaces are additive. Earlier contract sections record the shapes
+older harness releases added or changed; the current baseline keeps only the shapes
+the app reads.
+
+## 0.21.1-sqzwx.20 contract changes (harness 0.4.0-rc.1)
+
+Harness 0.4.0-rc.1 keeps the 0.2.2 baseline below for the shapes the app still reads, and changes
+these:
+
+- Session content search is the mux stream `session/searchStream`, replacing the unary
+  `session/search`. Its arguments are `{request:{query, archived?: "exclude"|"include"|"only",
+  expanded?, seen?, continuation?}}`. `matches` frames carry `{type, items}` and the final `done` frame carries
+  `{type, hasMore, available, complete, progress?}`; an item adds `title?`, `field` and UTF-16
+  `highlights` to the ranked `sessionId`/`snippet`. The app sends `archived:"include"` to keep what
+  the removed call returned, keeps the latest query's hits only, and latches `available:false` or
+  a business refusal as the normal absence of a full-text index. Title and workspace filtering
+  still work without it.
+- `session/page` is gone; the same page request and answer ride `session/events`. The app keeps
+  pinning `throughSeq` to the matching `session/follow` cursor, so history joins the live tail
+  without a gap.
+- Every `workspaceFiles` call (`list|stat|read|readBytes|changes`) takes an explicit
+  `location:{path, hostId?}` beside `workspaceFileScopeId`. `path` is absolute on the named
+  execution host, or on the local host when `hostId` is absent; only a `readBytes` target named
+  relatively (and resolved against an absolute `options.baseFile`) is the exception. Listings
+  still answer workspace-relative paths. The app resolves the Session's effective directory and
+  `workingDirectoryHost` projection into that location before listing, reading, previewing,
+  opening related markdown assets and watching changes; a Session without an absolute root
+  shows a panel error instead of sending a relative path.
+- `workspace/follow` baselines add `environments`, the default environment of every Workspace
+  in item order; `WorkspaceView` adds `defaultEnvironmentId`. New `environment` and
+  `environmentRemoved` frames update the set. A Session event `environment/change` records the
+  followed environment; it is log-only machine noise for the transcript. The app tracks the
+  environment records and moves a matching Workspace row to the default environment's first
+  directory when that environment changes.
+- A blocking question request may now carry `timeout:{id}` in place of `wait:{callId, timed?}`.
+  These blocking questions are not entries of the durable `userQuestions` projection. The app
+  observes `{id}` through the `userQuestions/watchTimeout` stream (`{agentId, id}` arguments;
+  frames `{remainingMs}` or `{held:true}`), and focuses the card by asking
+  `userQuestions/holdTimeout` (`{agentId, id}` -> boolean) to cancel expiry on the Host. The Host
+  enforces the deadline; the app's countdown is only display. An accepted answer or a cancel
+  removes the timeout card. Timed `wait` tool-call questions keep their claim stream and
+  projection settlement.
+- `session/resumeQueue` (`{sessionId}` -> `{accepted:true}`) wakes an idle Agent to consume its
+  pending queue in order without inserting another message. The queue dock offers it when the
+  Agent is idle and the queue is not blocked.
+- Other 0.4.0 changes this client tolerates without new UI: schedule target creation addresses
+  the Workspace with `workspaceId` instead of resolving `cwd`; image attachment references may
+  carry `coordinateSpace`; the model catalog adds optional auxiliary metadata; job rows are
+  host-filtered. The app edits an existing schedule target as an opaque object, ignores the
+  new metadata and keeps displaying the Host's own rows.
 
 ## 0.18.0 contract changes (harness 0.2.2-rc.1)
 
@@ -375,10 +422,11 @@ The streams this app opens:
 | `$events` | `ready` | host notifications and pending waterfalls |
 | `session/control` | complete `baseline` | projections for every live session (one `changes:[{key,val}]` frame per committed event from 0.2.2; one `key`/`value` frame through 0.2.1), and queue and jobs from a 0.1.6 host |
 | `session/follow` | complete `snapshot` (+ `assistantStream` baseline) | one session's journal, and the reply being written |
-| `workspace/follow` | complete `baseline` | the workspace registry, its archive set and (0.1.7) its pin set |
+| `workspace/follow` | complete `baseline` | the workspace registry, its default environments (0.4.0), its archive set and (0.1.7) its pin set |
 | `job/list` | `{type:"rows",jobs}` | the open session's background jobs, whole-set on every change (0.1.7) |
 | `job/follow` | `opened` | one job's retained output, then its settled state (0.1.7; opened from the Jobs card) |
-| `workspaceFiles/changes` | `{kind:"ready"}` | invalidations for one open preview's file (0.1.7 takes a `path`) |
+| `workspaceFiles/changes` | `{kind:"ready"}` | invalidations for one open preview's file (0.1.7 took a `path`; 0.4.0 takes a `location`) |
+| `session/searchStream` | `matches` then `done` | ranked content-search hits for one query (0.4.0) |
 
 **`$events`** is the connection's liveness source, opened unconditionally rather
 than on demand. Its four frame kinds:
@@ -440,12 +488,20 @@ refused) and `subagents/interruptByUser` stops it — authorized on the child
 itself, so no parent id is claimed — the `session/*` write
 routes belong to the session the reader owns.
 
-**`session/page`** is the unary half, and it **requires** `throughSeq`, which
+**`session/events`** is the unary half, and it **requires** `throughSeq`, which
 comes from the matching follow generation's opening `cursor`. That pins the page
 to the same log cut the live tail started from, which is what lets the two be
 joined without a gap; `-1` denotes an empty log, and `beforeSeq` selects an older
 page before that cut rather than replacing the cursor. There is no way to read
-history without following first.
+history without following first. Harness 0.4.0 removed the `session/page` alias;
+before it both names answered this shape.
+
+**`session/searchStream`** is the 0.4.0 replacement for unary content search. It
+takes a `request` argument of `{query, archived?, expanded?, seen?, continuation?}`; `archived:"include"`
+keeps archived Sessions in the results, as the removed call did. It yields
+`matches` batches of `{sessionId, title?, field, snippet, highlights}` and one
+`done` frame with `hasMore`, `available`, `complete` and optional `progress`.
+`available:false` means the deployment has no full-text index, not a fault.
 
 ### History records
 
@@ -579,6 +635,7 @@ so both generations share one apply path.
 | `agentPreset` | `string \| null` — the preset this session runs |
 | `subagentCatalog` | `[{id, createdAt, mode: one-shot\|continuable\|unknown, label?}]` — the direct children, and since 0.1.7 the **only** source of them (`subagents/list` is gone). Activity is not in it: a child's running state is its own session row's `running` and `api-session/status` |
 | `subagentTiming`, `subagent` | a child's active-turn duration, and a descriptor-backed child's identity |
+| `workingDirectoryHost` | `{id, cwd}` while a Session's tool calls target a non-local execution host; absent or null on the local host (0.4.0). The header keeps the original project |
 | `turnOutline`, `schedule` | new in 0.1.2–0.1.3; carried but not yet read by this client |
 
 `turnBoundary` is **not** on this list, though 0.11.4 said it was: it is declared
@@ -832,7 +889,8 @@ host answers; it never checks a version.
   `gateway/arguments-invalid`, and the client repeats the read as `readAll`, `readRelated`
   or `readBytes{range}` and decodes base64. `workspaceFiles/changes` watches one target
   per stream (`{workspaceFileScopeId, path}`) and opens with `{kind:"ready"}`; the app
-  opens one per preview tab and falls back to the path-less form when refused.
+  opens one per preview tab and falls back to the path-less form when refused. Harness 0.4.0
+  replaces the path with an explicit location (see [0.4.0 changes](#0211-sqzwx20-contract-changes-harness-040-rc1)).
 - **Archive.** `workspace/archiveSession` refuses a session with running work as
   `workspace/session-active {sessionId, activity:[{kind, items?}]}`. The app names the
   work and, if the person agrees, archives again with `stopActivity: true`. The flag is
@@ -864,6 +922,6 @@ for the earlier contract. See [validation status](VALIDATION-0.13.0.md) for run 
 - Routes resolve relative to the configured proxy root, including token exchange, RPC, uploads, downloads and the mux. Host identity includes scheme and root path.
 - `schedule/catalog`, `list`, `history`, `update`, `delete` use `{request: ...}` except the argument-free catalog. Timing selectors retain explicit IANA zones and ISO weekdays. Updates echo a complete storage record in `expected`; catalog-only fields are removed. Creation stages a chat draft. (0.2.2 replaces `update`/`delete` with `schedule/edit` and changes the catalog/list shapes — see [0.18.0](#0180-contract-changes-harness-022-rc1).)
 - `pluginManager/listBundles`, `listPlugins`, `registries`, `inspect`, `installBundle`, `waitForInstall`, `cancelInstall`, `setBundleEnabled`, `setPluginEnabled`, `removeBundle` use the host method parameter names. Bundle toggles use `name`, entry toggles use `id`. Installation defaults to disabled in the manager UI. Actual installed version and application outcome are shown separately. Script approvals name the listed packages explicitly. An absent recovery receipt is unknown, not success. Install IDs persist across process restart; install and recovery requests have no ordinary RPC read timeout.
-- A question request may carry `wait: {callId, timed?}`. Timed requests attach `userQuestions/attachWait` using `agentId` and `callId`, then count the opening `remainingMs` locally. Focus pauses; edits and Take time hold. Closing hides the card. Expiry rejects with `UserQuestionError/ASK_TIMED_OUT` and releases the claim. The projection decides continuation and settlement. `userQuestions/answer` submits later answers; inbox provenance marks queued replies. Requests without `wait` retain the legacy blocking flow.
+- A question request may carry `wait: {callId, timed?}`. Timed requests attach `userQuestions/attachWait` using `agentId` and `callId`, then count the opening `remainingMs` locally. Focus pauses; edits and Take time hold. Closing hides the card. Expiry rejects with `UserQuestionError/ASK_TIMED_OUT` and releases the claim. The projection decides continuation and settlement. `userQuestions/answer` submits later answers; inbox provenance marks queued replies. Requests without `wait` retain the legacy blocking flow. Harness 0.4.0 adds the blocking `timeout:{id}` form with its Host-owned deadline and hold (see [0.4.0 changes](#0211-sqzwx20-contract-changes-harness-040-rc1)).
 - Composer references retain UTF-16 spans, type, target and canonical mention text locally. Submission still uses ordinary text content. File candidates use the file-reference grammar; session candidates supply their canonical mention. Editing through a reference dissolves its metadata. Composer text and references, and question answer drafts, persist in local preferences across app restarts. They are scoped by host and session; questions additionally use call ID. Attachment bytes and upload state are not part of this persisted draft record.
 - YAML frontmatter is decoded with safe constructors and explicit size, nesting and alias bounds. Invalid headers remain visible. Partial JSON argument extraction is display-only and cannot create an executable tool request.

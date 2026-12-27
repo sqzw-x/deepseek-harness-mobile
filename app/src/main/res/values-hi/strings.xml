@@ -66,6 +66,7 @@
     <string name="chat_copy_message">संदेश कॉपी करें</string>
     <string name="chat_branch_message">यहाँ से ब्रांच करें</string>
     <string name="chat_queue_title">कतार में टर्न</string>
+    <string name="chat_queue_resume">कतार फिर से शुरू करें</string>
     <string name="chat_queue_edit">एडिट करें</string>
     <string name="chat_queue_remove">हटाएं</string>
     <string name="chat_queue_steer">चल रहे टर्न में दिशा दें</string>

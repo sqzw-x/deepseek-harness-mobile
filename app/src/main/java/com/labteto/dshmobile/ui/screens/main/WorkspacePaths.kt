@@ -1,15 +1,17 @@
 package com.labteto.dshmobile.ui.screens.main
 
+import com.labteto.dshmobile.core.session.WorkspaceRoot
+import com.labteto.dshmobile.core.wire.dto.WorkspaceLocation
+
 /**
  * Path helpers for the Files and Preview panels.
  *
- * `workspaceFiles/list` answers `path` as the directory path RELATIVE to the workspace root, and
- * the EMPTY STRING for the root itself (the harness `workspacePathOf` derives it from the root and
- * target `file:` URLs and says "Empty for the root"). Every request path is resolved by the host
- * against the workspace root, so the panel needs one canonical shape to join entry names onto:
- * `.` for the root, and a path meant to be workspace-relative never carrying a leading `/`.
- * The bug these helpers defend against: joining the raw root listing (`""`) produced `/name`,
- * which is not a workspace file, so the host answered
+ * `workspaceFiles/list` answers `path` as the directory path RELATIVE to the most specific
+ * authorized root, and the EMPTY STRING for the root itself. Harness 0.4.0 requires every other
+ * call to name an absolute `WorkspaceLocation`, so the panel keeps one canonical shape to join
+ * entry names onto (`.` for the root, no leading `/` on a relative path) and converts it against
+ * the Session's root only at the request boundary. The bug these helpers defend against: joining
+ * the raw root listing (`""`) produced `/name`, which the host answered with
  * `workspace-file/not-found: no entry at "/name"`.
  */
 
@@ -74,4 +76,33 @@ internal fun workspaceParentPath(directory: String?): String {
         path.startsWith('/') -> "/"
         else -> "."
     }
+}
+
+private fun isAbsoluteWorkspacePath(path: String): Boolean =
+    path.startsWith('/') || (path.length >= 2 && path[0].isLetter() && path[1] == ':')
+
+private fun absoluteRoot(root: String): String =
+    if (root.length == 2 && root[0].isLetter() && root[1] == ':') "$root/" else root
+
+/**
+ * One panel path resolved against [root] into the absolute path harness 0.4.0 requires. `.` is the
+ * root itself, an already-absolute path is kept as it is, and a relative path joins onto the root
+ * with its separator style. Null when the Session has no absolute root to resolve against.
+ */
+internal fun workspaceAbsolutePath(root: String?, path: String?): String? {
+    val base = root?.takeIf { it.isNotBlank() }?.let { absoluteRoot(workspacePath(it)) } ?: return null
+    if (base == "." || !isAbsoluteWorkspacePath(base)) return null
+    val target = workspacePath(path)
+    return when {
+        target == "." -> base
+        isAbsoluteWorkspacePath(target) -> target
+        else -> workspaceChildPath(base, target)
+    }
+}
+
+/** Build the `WorkspaceLocation` argument for a panel path, carrying the Session's execution host. */
+internal fun workspaceLocation(root: WorkspaceRoot?, path: String?): WorkspaceLocation? {
+    val base = root ?: return null
+    val absolute = workspaceAbsolutePath(base.path, path) ?: return null
+    return WorkspaceLocation(path = absolute, hostId = base.hostId)
 }

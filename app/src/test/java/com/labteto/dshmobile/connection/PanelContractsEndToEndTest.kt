@@ -26,24 +26,25 @@ class PanelContractsEndToEndTest(private val kind: TransportKind) {
             assertEquals("auto", (api.permissionCatalog() as RpcResult.Ok).value.options.last().value)
             assertTrue((api.workspaceUnarchiveSession("archived-demo") as RpcResult.Ok).value.archivedSessionIds.isEmpty())
             assertTrue(scenario.archived.isEmpty())
-            val listing = (api.workspaceFileList("cold-child", ".") as RpcResult.Ok).value
+            val listing = (api.workspaceFileList("cold-child", WorkspaceLocation("/workspace")) as RpcResult.Ok).value
             assertEquals(2, listing.entries.size)
-            val page = (api.workspaceFileRead("cold-child", "README.md", WorkspaceFileRange(1, 1)) as RpcResult.Ok).value
+            val readmeLocation = WorkspaceLocation("/workspace/README.md")
+            val page = (api.workspaceFileRead("cold-child", readmeLocation, WorkspaceFileRange(1, 1)) as RpcResult.Ok).value
             assertEquals("# Preview fixture", page.text)
             assertFalse(page.eof)
-            val rest = (api.workspaceFileRead("cold-child", "README.md", WorkspaceFileRange(2, 500)) as RpcResult.Ok).value
+            val rest = (api.workspaceFileRead("cold-child", readmeLocation, WorkspaceFileRange(2, 500)) as RpcResult.Ok).value
             assertTrue(rest.eof)
             assertEquals(page.version, rest.version)
             // Harness 0.1.7: one binary read, answered as multipart, in both of the file panel's shapes.
             val readme = scenario.files.getValue("README.md")
-            val whole = (api.workspaceFileReadBytes("cold-child", "README.md") as RpcResult.Ok).value
+            val whole = (api.workspaceFileReadBytes("cold-child", readmeLocation) as RpcResult.Ok).value
             assertArrayEquals(readme, whole.data)
             assertTrue(whole.eof)
-            val related = (api.workspaceFileReadBytes("cold-child", "README.md", WorkspaceByteReadOptions(baseFile = "index.html")) as RpcResult.Ok).value
+            val related = (api.workspaceFileReadBytes("cold-child", WorkspaceLocation("README.md"), WorkspaceByteReadOptions(baseFile = "/workspace/index.html")) as RpcResult.Ok).value
             assertArrayEquals(readme, related.data)
-            val window = (api.workspaceFileReadBytes("cold-child", "README.md", WorkspaceByteReadOptions(range = WorkspaceByteRange(2, 7))) as RpcResult.Ok).value
+            val window = (api.workspaceFileReadBytes("cold-child", readmeLocation, WorkspaceByteReadOptions(range = WorkspaceByteRange(2, 7))) as RpcResult.Ok).value
             assertArrayEquals(readme.copyOfRange(2, 9), window.data)
-            assertEquals("workspace-file/not-found", (api.workspaceFileReadBytes("cold-child", "gone.png") as RpcResult.Err).error.code)
+            assertEquals("workspace-file/not-found", (api.workspaceFileReadBytes("cold-child", WorkspaceLocation("/workspace/gone.png")) as RpcResult.Err).error.code)
 
             // A session with running work is refused until the archive asks to stop it.
             val refused = api.workspaceArchiveSession(WorkspaceArchiveSessionRequest("busy-demo")) as RpcResult.Err

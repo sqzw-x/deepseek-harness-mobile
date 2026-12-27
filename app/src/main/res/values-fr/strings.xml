@@ -66,6 +66,7 @@
     <string name="chat_copy_message">Copier le message</string>
     <string name="chat_branch_message">Créer une branche ici</string>
     <string name="chat_queue_title">Tours en file d’attente</string>
+    <string name="chat_queue_resume">Reprendre la file d’attente</string>
     <string name="chat_queue_edit">Modifier</string>
     <string name="chat_queue_remove">Retirer</string>
     <string name="chat_queue_steer">Orienter le tour en cours</string>

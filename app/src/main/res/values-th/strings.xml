@@ -66,6 +66,7 @@
     <string name="chat_copy_message">คัดลอกข้อความ</string>
     <string name="chat_branch_message">แตกสาขาจากตรงนี้</string>
     <string name="chat_queue_title">เทิร์นที่รอคิว</string>
+    <string name="chat_queue_resume">ทำคิวต่อ</string>
     <string name="chat_queue_edit">แก้ไข</string>
     <string name="chat_queue_remove">ลบออก</string>
     <string name="chat_queue_steer">แทรกในเทิร์นที่กำลังทำงาน</string>

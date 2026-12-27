@@ -31,6 +31,7 @@ import com.labteto.dshmobile.core.markdown.MarkdownPages
 import com.labteto.dshmobile.core.session.PreviewLink
 import com.labteto.dshmobile.core.session.classifyPreviewLink
 import com.labteto.dshmobile.data.SessionStore
+import com.labteto.dshmobile.core.session.WorkspaceRoot
 import com.labteto.dshmobile.ui.components.DsButton
 import com.labteto.dshmobile.ui.components.DsButtonVariant
 import com.labteto.dshmobile.ui.components.DsDialog
@@ -64,6 +65,7 @@ internal fun MarkdownPageView(
     store: SessionStore,
     key: ComposerKey,
     tab: PreviewTab,
+    root: WorkspaceRoot?,
     text: String,
     full: Boolean,
     modifier: Modifier = Modifier,
@@ -126,6 +128,7 @@ internal fun MarkdownPageView(
                 store = store,
                 key = key,
                 documentPath = tab.path,
+                root = root,
                 html = page.html,
                 mime = "text/html",
                 zoomable = full,

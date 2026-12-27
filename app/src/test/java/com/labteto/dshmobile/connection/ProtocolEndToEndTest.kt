@@ -21,6 +21,7 @@ import com.labteto.dshmobile.core.wire.dto.SessionFollowFrame
 import com.labteto.dshmobile.core.wire.dto.SessionFollowFrameSerializer
 import com.labteto.dshmobile.core.wire.dto.SessionPromptRequest
 import com.labteto.dshmobile.core.wire.dto.SessionPromptValue
+import com.labteto.dshmobile.core.wire.dto.SessionSearchFrame
 import com.labteto.dshmobile.core.wire.dto.SubagentPromptRequest
 import com.labteto.dshmobile.core.wire.dto.PromptContentPart
 import com.labteto.dshmobile.core.wire.dto.SessionAssistantStreamFrame
@@ -613,7 +614,7 @@ class ProtocolEndToEndTest(private val kind: TransportKind) {
     }
 
     @Test
-    fun `harness 0_1_7 streams carry jobs and refuse a workspace-wide file watch`() = runBlocking {
+    fun `harness 0_4_0 streams carry jobs and require a file location for a watch`() = runBlocking {
         PanelScenario(harness)
         val mux = mux()
         mux.start()
@@ -638,16 +639,27 @@ class ProtocolEndToEndTest(private val kind: TransportKind) {
             assertEquals("PASS  a.test\n", (output as JobFollowFrame.Output).chunks.single().text)
             follow.cancel()
 
-            // The shape `WorkspacePanels` falls back to only after the per-file watch is refused.
-            val wide = mux.open(
+            val search = mux.open("session/searchStream", client().sessionSearchStreamArgs("needle"))
+            val hits = decodeFromJsonElement(SessionSearchFrame.serializer(), withTimeoutOrNull(10_000) { search.receive() }!!)
+            assertEquals("matches", hits.type)
+            assertEquals("needle hit", hits.items.single().snippet)
+            val done = decodeFromJsonElement(SessionSearchFrame.serializer(), withTimeoutOrNull(10_000) { search.receive() }!!)
+            assertTrue(done.available)
+            assertTrue(done.complete)
+            search.cancel()
+
+            val missing = mux.open(
                 "workspaceFiles/changes",
                 buildJsonObject { put("workspaceFileScopeId", "s") },
             )
-            val refusal = runCatching { withTimeoutOrNull(10_000) { wide.receive() } }.exceptionOrNull()
+            val refusal = runCatching { withTimeoutOrNull(10_000) { missing.receive() } }.exceptionOrNull()
             assertEquals("gateway/arguments-invalid", (refusal as RemoteStreamException).error.code)
             val one = mux.open(
                 "workspaceFiles/changes",
-                buildJsonObject { put("workspaceFileScopeId", "s"); put("path", "README.md") },
+                buildJsonObject {
+                    put("workspaceFileScopeId", "s")
+                    putJsonObject("location") { put("path", "/workspace/README.md") }
+                },
             )
             val ready = withTimeoutOrNull(10_000) { one.receive() }!!.jsonObject
             assertEquals("ready", ready["kind"]!!.jsonPrimitive.content)

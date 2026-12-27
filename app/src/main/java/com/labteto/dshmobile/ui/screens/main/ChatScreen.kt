@@ -192,6 +192,9 @@ fun ChatScreen(
     // every prompt; only a continuable child takes messages.
     val subagentReadOnly = currentSubagent?.continuable == false
     val workingDirectory = com.labteto.dshmobile.core.session.effectiveWorkingDirectory(conversation?.projections, currentSession?.cwd)
+    val workspaceRoot = remember(conversation?.projections, currentSession?.cwd) {
+        com.labteto.dshmobile.core.session.workspaceRootOf(conversation?.projections, currentSession?.cwd)
+    }
     val title = currentSession?.title
         ?: currentSession?.cwd?.let { basename(it) }
         ?: currentSessionId.orEmpty()
@@ -1189,6 +1192,8 @@ fun ChatScreen(
                 mention(path, folder)
                 panelKey = null
             },
+            root = workspaceRoot,
+            rootSessionId = currentSessionId,
         )
     }
     feedback?.let { (key, id, positive) -> FeedbackDialog(store, key, id, positive) { feedback = null } }

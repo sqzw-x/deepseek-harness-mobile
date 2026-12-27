@@ -31,15 +31,24 @@ object DshCore {
      * 0.3.0 renamed the reachability probe, the model catalog and the desktop-file calls, dropped
      * `subagents/list` in favour of the `subagentCatalog` projection, and deleted the unary terminal
      * writes; the mux frames, session events and projection keys this client folds are unchanged.
+     *
+     * 0.4.0 streams Session content search (`session/searchStream`) and deletes the unary
+     * `session/search` and `session/page` (history pages ride `session/events`); Workspace Files
+     * takes an explicit `{path, hostId?}` location with an absolute path; `workspace/follow`
+     * carries environments; a Session can follow a saved environment (`environment/change`) and
+     * select an execution host (`workingDirectoryHost`); blocking question deadlines arrive as
+     * `timeout: {id}` and are observed through `userQuestions/watchTimeout` /
+     * `userQuestions/holdTimeout`; and an idle Agent's pending queue wakes through
+     * `session/resumeQueue`.
      */
-    const val PROTOCOL_BASELINE = "0.3.0-rc.1"
+    const val PROTOCOL_BASELINE = "0.4.0-rc.1"
 
     /**
      * The checkout `protocol/687f282.json` was transcribed from.
      *
      * That fixture is a decoding test, not a statement about what the app talks to: the frames it
-     * records are the ones 0.3.0 still sends, so it was left as cut rather than relabelled to the
-     * newer baseline it did not come from.
+     * records are still sent by the current baseline, so it was left as cut rather than relabelled
+     * to a newer baseline it did not come from.
      */
     const val PROTOCOL_FIXTURE_COMMIT = "687f282e8625c6b8d11ff58211a90524be2e4317"
     const val PROTOCOL_FIXTURE_RELEASE = "0.2.1-rc.2"

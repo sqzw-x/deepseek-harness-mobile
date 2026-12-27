@@ -67,7 +67,7 @@ class HarnessClientFactory @Inject constructor(
      * A client for [config], carrying whatever credential and pin that endpoint needs.
      *
      * [timeouts] is for probes; the live connection takes the transport's own 30s defaults, because
-     * a long `session/page` on a big session is not a stalled request.
+     * a long `session/events` on a big session is not a stalled request.
      */
     suspend fun clientFor(config: HostConfig, timeouts: ProbeTimeouts? = null): DshApiClient {
         val http = httpClient(config.relayFingerprint)

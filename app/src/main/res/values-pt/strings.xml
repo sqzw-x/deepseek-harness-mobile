@@ -66,6 +66,7 @@
     <string name="chat_copy_message">Copiar mensagem</string>
     <string name="chat_branch_message">Bifurcar a partir daqui</string>
     <string name="chat_queue_title">Turnos na fila</string>
+    <string name="chat_queue_resume">Retomar a fila</string>
     <string name="chat_queue_edit">Editar</string>
     <string name="chat_queue_remove">Remover</string>
     <string name="chat_queue_steer">Direcionar o turno em andamento</string>

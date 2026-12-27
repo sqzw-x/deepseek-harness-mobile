@@ -12,6 +12,8 @@ data class QuestionCardState(
     val sessionId: String,
     val callId: String,
     val questions: List<AskUserQuestionItem>,
+    /** Harness 0.4.0 blocking deadline this card observes, or null for a tool-call card. */
+    val timeoutId: String? = null,
     val state: String = "open",
     val remainingMs: Long? = null,
     val held: Boolean = false,
@@ -74,16 +76,41 @@ class QuestionSessions(
         _cards.value = _cards.value.filterNot { it.sessionId == sessionId }
     }
 
-    fun focus(key: String, focused: Boolean) = change(key) { it.copy(focused = focused) }
-    fun hold(key: String) = change(key) { it.copy(held = true) }
+    fun focus(key: String, focused: Boolean) {
+        change(key) { it.copy(focused = focused) }
+        // Harness 0.4.0: interacting with a blocking deadline asks the Host to cancel expiry for good.
+        if (focused && cards.value.any { it.key == key && !it.held && it.timeoutId != null }) hold(key)
+    }
+    fun hold(key: String) {
+        val card = synchronized(lock) { _cards.value.firstOrNull { it.key == key } } ?: return
+        val timeoutId = card.timeoutId
+        if (timeoutId == null) {
+            change(key) { it.copy(held = true) }
+            return
+        }
+        if (card.held) return
+        val client = api() ?: return
+        scope.launch {
+            when (val result = client.holdQuestionTimeout(card.sessionId, timeoutId)) {
+                is RpcResult.Ok -> if (result.value) change(key) {
+                    it.copy(held = true, remainingMs = null, ready = true)
+                }
+                // A failed hold leaves the next gesture free to retry; the Host deadline still stands.
+                is RpcResult.Err -> Unit
+            }
+        }
+    }
     fun hide(key: String, hidden: Boolean) = change(key) { it.copy(hidden = hidden) }
 
     fun requested(sessionId: String, eventId: String, request: AskUserQuestionRequestEvent) {
-        val wait = request.wait ?: return
+        val wait = request.wait
+        val timeout = request.timeout
+        if (wait == null && timeout == null) return
         val clientId = generation() ?: return
         val requestApi = api() ?: return
         val requestMux = mux()
-        val key = "$sessionId/${wait.callId}"
+        val callId = wait?.callId ?: "timeout:${timeout!!.id}"
+        val key = "$sessionId/$callId"
         fun updateClaim(transform: (QuestionCardState) -> QuestionCardState) = synchronized(lock) {
             val current = requests[key]
             if (current?.eventId == eventId && current.generation == clientId) change(key, transform)
@@ -91,67 +118,123 @@ class QuestionSessions(
         synchronized(lock) {
             requests.remove(key)?.job?.cancel()
             val old = _cards.value.firstOrNull { it.key == key }
-            val card = (old ?: QuestionCardState(sessionId, wait.callId, request.questions))
-                .copy(state = "open", ready = !wait.timed, queued = false, answers = null, needsAction = true)
+            val card = (old ?: QuestionCardState(sessionId, callId, request.questions, timeoutId = timeout?.id))
+                .copy(
+                    state = "open",
+                    ready = timeout != null || wait?.timed != true,
+                    queued = false,
+                    answers = null,
+                    needsAction = true,
+                    timeoutId = timeout?.id ?: old?.timeoutId,
+                    remainingMs = if (timeout != null) null else old?.remainingMs,
+                    held = if (timeout != null) false else old?.held ?: false,
+                )
             _cards.value = _cards.value.filterNot { it.key == key } + card
-            val job = if (!wait.timed) null else scope.launch(start = CoroutineStart.LAZY) {
-                var stream: RemoteStream? = null
-                try {
-                    val claim = requestMux?.open("userQuestions/attachWait", buildJsonObject {
-                        put("agentId", sessionId); put("callId", wait.callId)
-                    }) ?: error("Disconnected")
-                    stream = claim
-                    val opening = claim.receive() ?: return@launch
-                    val duration = WireJson.decodeFromJsonElement(QuestionWaitFrame.serializer(), opening).remainingMs
-                    onCapability(clientId, RpcResult.Ok(Unit))
-                    updateClaim { it.copy(remainingMs = duration, ready = true) }
-                    coroutineScope {
-                        val countdown = launch {
-                            var last = clockMs()
-                            while (isActive) {
-                                delay(100)
-                                val now = clockMs()
-                                val elapsed = (now - last).coerceAtLeast(0)
-                                last = now
-                                updateClaim { card ->
-                                    if (card.held || card.focused || !card.ready) card else
-                                        card.copy(remainingMs = card.remainingMs?.let { (it - elapsed).coerceAtLeast(0) })
-                                }
-                                val current = cards.value.firstOrNull { it.key == key } ?: break
-                                if (current.remainingMs == 0L && !current.held && !current.focused) {
-                                    requestApi.answerEvent(clientId, eventId, RemoteEventOutcome.Rejected(
-                                        error = RemoteEventRejection("UserQuestionError", "The foreground answer window ended", "ASK_TIMED_OUT"),
-                                    ))
-                                    updateClaim { if (it.state == "open") it.copy(ready = false, remainingMs = null) else it }
-                                    // Releasing the claim also lets the host enforce its own deadline
-                                    // if the HTTP rejection receipt was lost.
-                                    claim.cancel()
-                                    break
+            val job = when {
+                // Harness 0.4.0: a blocking timeout is enforced by the Host. The client observes it
+                // through watchTimeout and can only ask the Host to cancel expiry through holdTimeout.
+                timeout != null -> scope.launch(start = CoroutineStart.LAZY) {
+                    var stream: RemoteStream? = null
+                    var countdown: Job? = null
+                    var deadline: Long? = null
+                    try {
+                        val observation = requestMux?.open("userQuestions/watchTimeout", buildJsonObject {
+                            put("agentId", sessionId); put("id", timeout.id)
+                        }) ?: error("Disconnected")
+                        stream = observation
+                        while (true) {
+                            val item = observation.receive() ?: break
+                            val frame = runCatching {
+                                WireJson.decodeFromJsonElement(QuestionTimeoutFrame.serializer(), item)
+                            }.getOrNull() ?: continue
+                            if (frame.held == true) {
+                                updateClaim { it.copy(held = true, remainingMs = null, ready = true) }
+                                break
+                            }
+                            val remaining = frame.remainingMs ?: continue
+                            deadline = clockMs() + remaining
+                            updateClaim { it.copy(remainingMs = remaining, ready = true, held = false) }
+                            if (countdown == null) countdown = launch {
+                                while (isActive) {
+                                    delay(100)
+                                    val until = deadline ?: break
+                                    val left = (until - clockMs()).coerceAtLeast(0)
+                                    updateClaim { if (it.held) it else it.copy(remainingMs = left) }
+                                    val current = cards.value.firstOrNull { it.key == key } ?: break
+                                    if (current.held || left <= 0) break
                                 }
                             }
                         }
-                        try { while (claim.receive() != null) { /* claim ends when the host settles */ } }
-                        finally { countdown.cancel() }
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    val failure = (e as? RemoteStreamException)?.error?.classifyCapability()
-                        ?: RpcError("internal", e.message ?: e.toString())
-                    onCapability(clientId, RpcResult.Err(failure))
-                    updateClaim { it.copy(ready = false, remainingMs = null) }
-                    if (clientId == generation() && failure.code == "capability-unavailable") {
-                        updateClaim { it.copy(needsAction = false) }
-                        onUnavailable(sessionId, eventId, request.questions)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Observing the deadline is an optimisation: the Host still enforces it, and
+                        // the card stays answerable without a running countdown.
+                    } finally {
+                        countdown?.cancel()
+                        stream?.cancel()
                     }
                 }
-                finally {
-                    stream?.cancel()
-                    synchronized(lock) {
-                        if (requests[key]?.eventId == eventId) updateClaim {
-                            if (it.state == "open") it.copy(ready = false, remainingMs = null) else it
+                wait != null && wait.timed -> scope.launch(start = CoroutineStart.LAZY) {
+                    var stream: RemoteStream? = null
+                    try {
+                        val claim = requestMux?.open("userQuestions/attachWait", buildJsonObject {
+                            put("agentId", sessionId); put("callId", wait.callId)
+                        }) ?: error("Disconnected")
+                        stream = claim
+                        val opening = claim.receive() ?: return@launch
+                        val duration = WireJson.decodeFromJsonElement(QuestionWaitFrame.serializer(), opening).remainingMs
+                        onCapability(clientId, RpcResult.Ok(Unit))
+                        updateClaim { it.copy(remainingMs = duration, ready = true) }
+                        coroutineScope {
+                            val countdown = launch {
+                                var last = clockMs()
+                                while (isActive) {
+                                    delay(100)
+                                    val now = clockMs()
+                                    val elapsed = (now - last).coerceAtLeast(0)
+                                    last = now
+                                    updateClaim { card ->
+                                        if (card.held || card.focused || !card.ready) card else
+                                            card.copy(remainingMs = card.remainingMs?.let { (it - elapsed).coerceAtLeast(0) })
+                                    }
+                                    val current = cards.value.firstOrNull { it.key == key } ?: break
+                                    if (current.remainingMs == 0L && !current.held && !current.focused) {
+                                        requestApi.answerEvent(clientId, eventId, RemoteEventOutcome.Rejected(
+                                            error = RemoteEventRejection("UserQuestionError", "The foreground answer window ended", "ASK_TIMED_OUT"),
+                                        ))
+                                        updateClaim { if (it.state == "open") it.copy(ready = false, remainingMs = null) else it }
+                                        // Releasing the claim also lets the host enforce its own deadline
+                                        // if the HTTP rejection receipt was lost.
+                                        claim.cancel()
+                                        break
+                                    }
+                                }
+                            }
+                            try { while (claim.receive() != null) { /* claim ends when the host settles */ } }
+                            finally { countdown.cancel() }
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        val failure = (e as? RemoteStreamException)?.error?.classifyCapability()
+                            ?: RpcError("internal", e.message ?: e.toString())
+                        onCapability(clientId, RpcResult.Err(failure))
+                        updateClaim { it.copy(ready = false, remainingMs = null) }
+                        if (clientId == generation() && failure.code == "capability-unavailable") {
+                            updateClaim { it.copy(needsAction = false) }
+                            onUnavailable(sessionId, eventId, request.questions)
+                        }
+                    }
+                    finally {
+                        stream?.cancel()
+                        synchronized(lock) {
+                            if (requests[key]?.eventId == eventId) updateClaim {
+                                if (it.state == "open") it.copy(ready = false, remainingMs = null) else it
+                            }
                         }
                     }
                 }
+                else -> null
             }
             requests[key] = Request(eventId, clientId, job)
             job?.start()
@@ -161,7 +244,13 @@ class QuestionSessions(
     fun cancelled(eventId: String) = synchronized(lock) {
         val entry = requests.entries.firstOrNull { it.value.eventId == eventId } ?: return@synchronized
         requests.remove(entry.key)?.job?.cancel()
-        change(entry.key) { it.copy(ready = false, remainingMs = null, needsAction = false) }
+        // A blocking timeout question never enters the durable projection, so nothing would ever
+        // replace its card. A tool-call card stays reachable until its projection settles it.
+        if (_cards.value.firstOrNull { it.key == entry.key }?.timeoutId != null) {
+            _cards.value = _cards.value.filterNot { it.key == entry.key }
+        } else {
+            change(entry.key) { it.copy(ready = false, remainingMs = null, needsAction = false) }
+        }
     }
 
     fun projection(sessionId: String, seq: Int, value: JsonElement) {
@@ -256,8 +345,15 @@ class QuestionSessions(
             is RpcResult.Ok -> {
                 // Sending an event result is not evidence that we won another client's answer.
                 synchronized(lock) {
-                    if (epoch == answeringEpoch && requests[key] == request) change(key) {
-                        if (it.state == "open") it.copy(ready = false, needsAction = false) else it
+                    if (epoch == answeringEpoch && requests[key] == request) {
+                        if (card.timeoutId != null) {
+                            // Blocking timeout questions have no projection settlement to remove the
+                            // card; our own accepted result ends it.
+                            requests.remove(key)?.job?.cancel()
+                            _cards.value = _cards.value.filterNot { it.key == key }
+                        } else change(key) {
+                            if (it.state == "open") it.copy(ready = false, needsAction = false) else it
+                        }
                     }
                 }
                 null

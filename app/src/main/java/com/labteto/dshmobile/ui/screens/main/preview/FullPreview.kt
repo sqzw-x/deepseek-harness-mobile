@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.data.SessionStore
+import com.labteto.dshmobile.core.session.WorkspaceRoot
 import com.labteto.dshmobile.ui.components.DsFullScreenDialog
 import com.labteto.dshmobile.ui.components.DsIconButton
 import com.labteto.dshmobile.ui.components.FeatherIcons
@@ -65,6 +66,7 @@ internal fun FullPreview(
     store: SessionStore,
     key: ComposerKey,
     tab: PreviewTab,
+    root: WorkspaceRoot?,
     loader: PreviewLoader,
     actions: PreviewActions,
     commands: FileCommands,
@@ -114,6 +116,7 @@ internal fun FullPreview(
             store = store,
             key = key,
             tab = tab,
+            root = root,
             loader = loader,
             surface = PreviewSurface.Full,
             actions = actions.copy(onOpenFull = null),

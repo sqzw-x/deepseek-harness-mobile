@@ -43,6 +43,13 @@ suspend fun DshApiClient.answerContinuedQuestion(sessionId: String, callId: Stri
     featureCall("userQuestions/answer", named("agentId" to str(sessionId), "callId" to str(callId),
         "answer" to WireJson.encodeToJsonElement(AskUserQuestionAnswer.serializer(), answer)))
 
+/**
+ * `userQuestions/holdTimeout` (harness 0.4.0) — permanently disable a blocking question's expiry.
+ * The question stays answerable when this returns true.
+ */
+suspend fun DshApiClient.holdQuestionTimeout(sessionId: String, timeoutId: String): RpcResult<Boolean> =
+    featureCall("userQuestions/holdTimeout", named("agentId" to str(sessionId), "id" to str(timeoutId)))
+
 suspend fun DshApiClient.pluginBundles(): RpcResult<List<PluginBundle>> = featureCall("pluginManager/listBundles")
 suspend fun DshApiClient.managedPlugins(): RpcResult<List<ManagedPlugin>> = featureCall("pluginManager/listPlugins")
 suspend fun DshApiClient.pluginRegistries(): RpcResult<PluginRegistries> = featureCall("pluginManager/registries")

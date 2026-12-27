@@ -74,7 +74,9 @@ import com.labteto.dshmobile.core.wire.dto.SessionPageRequest
 import com.labteto.dshmobile.core.wire.dto.SessionProjectionsBlock
 import com.labteto.dshmobile.core.wire.dto.SessionPromptRequest
 import com.labteto.dshmobile.core.wire.dto.SessionRenameRequest
+import com.labteto.dshmobile.core.wire.dto.SessionResumeQueueRequest
 import com.labteto.dshmobile.core.wire.dto.SessionSelectModelRequest
+import com.labteto.dshmobile.core.wire.dto.SessionSearchFrame
 import com.labteto.dshmobile.core.wire.dto.SessionStatsView
 import com.labteto.dshmobile.core.wire.dto.SessionSummary
 import com.labteto.dshmobile.core.wire.dto.SessionUpdateQueueRequest
@@ -96,6 +98,7 @@ import com.labteto.dshmobile.core.wire.dto.UnknownSubagentListEntry
 import com.labteto.dshmobile.core.wire.dto.WorkspaceArchiveSessionRequest
 import com.labteto.dshmobile.core.wire.dto.WorkspaceCreateRequest
 import com.labteto.dshmobile.core.wire.dto.WorkspaceDeleteRequest
+import com.labteto.dshmobile.core.wire.dto.EnvironmentView
 import com.labteto.dshmobile.core.wire.dto.WorkspaceFollowFrame
 import com.labteto.dshmobile.core.wire.dto.WorkspaceFollowFrameSerializer
 import com.labteto.dshmobile.core.wire.dto.WorkspaceInsertBeforeRequest
@@ -105,6 +108,7 @@ import com.labteto.dshmobile.core.wire.dto.WorkspaceValue
 import com.labteto.dshmobile.core.wire.dto.WorkspaceView
 import com.labteto.dshmobile.core.wire.dto.imageRejectionOf
 import com.labteto.dshmobile.core.wire.RpcError
+import com.labteto.dshmobile.core.wire.RemoteStreamException
 import com.labteto.dshmobile.core.wire.TransportFailures
 import com.labteto.dshmobile.core.wire.encodeToJsonElement
 import com.labteto.dshmobile.core.wire.newPromptRequestId
@@ -115,6 +119,7 @@ import java.util.TimeZone
 import com.labteto.dshmobile.core.wire.dto.PermissionCatalog
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -194,6 +199,8 @@ data class WorkspaceRow(
      * tiebreak for recency ranking, never the primary key.
      */
     val updatedAtEpoch: Long = 0L,
+    /** Harness 0.4.0: the saved environment whose main directory [path] is. */
+    val defaultEnvironmentId: String? = null,
 )
 
 /** What a slash command did, so the caller can report it without re-reading the wire. */
@@ -272,6 +279,7 @@ private fun WorkspaceView.toRow(): WorkspaceRow = WorkspaceRow(
     path = path,
     title = title,
     sessionIds = sessionIds,
+    defaultEnvironmentId = defaultEnvironmentId,
     updatedAtEpoch = runCatching { Instant.parse(updatedAt).toEpochMilli() }.getOrDefault(0L),
 )
 
@@ -462,6 +470,8 @@ class SessionStore @Inject constructor(
 
     private val _searchResults = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     val searchResults: StateFlow<List<Pair<String, String>>> = _searchResults.asStateFlow()
+    /** Identifies the latest search query so an older stream that finishes late cannot replace its hits. */
+    private val searchGeneration = java.util.concurrent.atomic.AtomicLong(0)
 
     private val _contentSearchAvailable = MutableStateFlow(true)
 
@@ -695,6 +705,8 @@ class SessionStore @Inject constructor(
     private val presetBySession = HashMap<String, AgentPresetState>()
     private val workspaceRows = LinkedHashMap<String, WorkspaceRow>()
     private val workspaceOrder = ArrayList<String>()
+    /** Saved environments from `workspace/follow` (harness 0.4.0); a path change also arrives as an upsert. */
+    private val environments = LinkedHashMap<String, EnvironmentView>()
 
     /**
      * Orders the reader asked for that the host has not confirmed yet, laid over what it last said.
@@ -743,7 +755,7 @@ class SessionStore @Inject constructor(
     /**
      * The open session's follow cursor: the log cut its current stream generation opened at.
      *
-     * `session/page` will not answer without it. Paging is pinned to the same cut the live tail
+     * `session/events` will not answer without it. Paging is pinned to the same cut the live tail
      * started from, which is what lets an older page and the streaming tail be joined without a
      * gap — so a page requested before the snapshot arrives has nothing to send and is skipped.
      */
@@ -1056,7 +1068,12 @@ class SessionStore @Inject constructor(
                 val request = runCatching {
                     decodeFromJsonElement(AskUserQuestionRequestEvent.serializer(), frame.request)
                 }.getOrNull() ?: return
-                if (request.wait != null && timedQuestionsAvailable.value != false) questionSessions.requested(frame.agentId, frame.eventId, request)
+                // Harness 0.4.0: a blocking deadline arrives as `timeout` with no `wait`; both shapes
+                // belong to the timed question surface while it is available, and fall back to the
+                // legacy single-card flow when an older host lacks it.
+                if ((request.wait != null || request.timeout != null) && timedQuestionsAvailable.value != false) {
+                    questionSessions.requested(frame.agentId, frame.eventId, request)
+                }
                 else handleQuestionRequested(frame.eventId, frame.agentId, request.questions)
             }
             else -> log("unhandled waterfall ${frame.event}")
@@ -1299,7 +1316,9 @@ class SessionStore @Inject constructor(
             is WorkspaceFollowFrame.Baseline -> synchronized(lock) {
                 workspaceRows.clear()
                 workspaceOrder.clear()
+                environments.clear()
                 for (w in frame.workspaces) workspaceRows[w.workspaceId] = w.toRow()
+                frame.environments.forEach { environments[it.environmentId] = it }
                 workspaceOrder.addAll(frame.workspaceIds.ifEmpty { frame.workspaces.map { it.workspaceId } })
                 archived = frame.archivedSessionIds.toSet()
                 _archivedSessionIds.value = archived
@@ -1311,8 +1330,26 @@ class SessionStore @Inject constructor(
             is WorkspaceFollowFrame.Remove -> removeWorkspace(frame.workspaceId)
             is WorkspaceFollowFrame.Order -> setWorkspaceOrder(frame.workspaceIds)
             is WorkspaceFollowFrame.Archived -> setArchived(frame.archivedSessionIds)
+            is WorkspaceFollowFrame.Environment -> upsertEnvironment(frame.environment)
+            is WorkspaceFollowFrame.EnvironmentRemoved -> synchronized(lock) { environments.remove(frame.environmentId) }
             is WorkspaceFollowFrame.Unknown -> log("unknown workspace frame ${frame.type}")
         }
+    }
+
+    /**
+     * Apply one changed environment. The host also sends a workspace upsert for every Workspace whose
+     * default environment it names, so the path moves there; updating early just makes the row follow
+     * the environment as soon as its first directory changes.
+     */
+    private fun upsertEnvironment(environment: EnvironmentView) = synchronized(lock) {
+        environments[environment.environmentId] = environment
+        val main = environment.resources.firstOrNull { it.kind == "dir" }?.path ?: return
+        val moved = workspaceRows.filter { (_, row) ->
+            row.defaultEnvironmentId == environment.environmentId && row.path != main
+        }.keys.toList()
+        if (moved.isEmpty()) return
+        for (id in moved) workspaceRows[id]?.let { workspaceRows[id] = it.copy(path = main) }
+        emitWorkspacesLocked()
     }
 
     /**
@@ -2179,7 +2216,8 @@ class SessionStore @Inject constructor(
                 beforeSeq = oldestSeq?.toInt(),
                 maxMessages = HISTORY_PAGE_SIZE,
             )
-            when (val r = api.sessionPage(request)) {
+            // Harness 0.4.0 removed the deprecated `session/page` alias; `session/events` is the one read.
+            when (val r = api.sessionEvents(request)) {
                 is RpcResult.Ok -> {
                     clearConnectionError()
                     _loadOlderFailed.value = false
@@ -2486,6 +2524,22 @@ class SessionStore @Inject constructor(
     suspend fun updateQueue(itemId: String, action: String, contentText: String? = null, sessionId: String? = currentSessionId.value): Boolean =
         updateQueueOutcome(itemId, action, contentText, sessionId).succeeded
 
+    /**
+     * `session/resumeQueue` (harness 0.4.0): wake an idle Agent to consume its pending queue in
+     * order without inserting another message. Idempotent when already running or the queue is empty.
+     */
+    suspend fun resumeQueue(sessionId: String? = currentSessionId.value): ActionOutcome<Unit> {
+        val sid = sessionId ?: return ActionOutcome.Failed()
+        val api = apiOrNull() ?: return ActionOutcome.Failed()
+        return when (val r = api.sessionResumeQueue(SessionResumeQueueRequest(sid))) {
+            is RpcResult.Ok -> ActionOutcome.Done(Unit)
+            is RpcResult.Err -> {
+                setConnectionError(r.error.message)
+                ActionOutcome.Failed(r.error.message)
+            }
+        }
+    }
+
     /** [updateQueue] with the reason: a caller whose banner is hidden passes `report = false` and says it itself. */
     suspend fun updateQueueOutcome(
         itemId: String,
@@ -2699,34 +2753,72 @@ class SessionStore @Inject constructor(
      * Full-text search across message content.
      *
      * This is the *optional* half of search, and most deployments do not have it: the shipped
-     * `session-query-sqlite` row is configured `openAt: never`, which keeps exact reads, titles and
-     * lineage traces working while `session.search` fails outright. So a failure here is a normal
-     * condition, not a fault — it is latched into [contentSearchAvailable], never raised as a
-     * connection error, and never retried for the life of the connection. The drawer's own title
-     * and workspace filtering is unaffected and remains the primary way to find a session, exactly
-     * as it is in the harness's web sidebar under the same configuration.
+     * `session-query-sqlite` row, and a deployment can answer `available:false` when no full-text
+     * index exists. So unavailability here is a normal condition, not a fault — it is latched into
+     * [contentSearchAvailable], never raised as a connection error, and never retried for the life of
+     * the connection. The drawer's own title and workspace filtering is unaffected and remains the
+     * primary way to find a session, exactly as it is in the harness's web sidebar under the same
+     * configuration.
      */
     suspend fun search(query: String) {
         val trimmed = query.trim()
         // The host schema is query.trim().min(1).max(500); a blank or overlong query is an
         // invalid payload, so never send one — a blank query just clears the result set.
         if (trimmed.isEmpty()) {
+            searchGeneration.incrementAndGet()
             _searchResults.value = emptyList()
             return
         }
         if (!_contentSearchAvailable.value) return
-        val api = apiOrNull() ?: run {
+        val host = activeHostKey ?: run {
             // Disconnected: stale hits would otherwise sit under a query that never ran.
             _searchResults.value = emptyList()
             return
         }
+        val mux = muxForHost(host) ?: run {
+            _searchResults.value = emptyList()
+            return
+        }
         val bounded = trimmed.take(SESSION_SEARCH_QUERY_MAX_CHARS)
-        when (val r = api.sessionSearch(bounded)) {
-            is RpcResult.Ok -> _searchResults.value = r.value.items.map { it.sessionId to it.snippet }
-            is RpcResult.Err -> {
+        val generation = searchGeneration.incrementAndGet()
+        _searchResults.value = emptyList()
+        // Harness 0.4.0 replaced the unary `session/search` with the streamed `session/searchStream`.
+        // `archived: include` keeps the archived rows the removed endpoint returned; the drawer still
+        // filters hits through its own visible-session set.
+        val args = buildJsonObject {
+            put("query", JsonPrimitive(bounded))
+            put("archived", JsonPrimitive("include"))
+        }
+        val hits = mutableListOf<Pair<String, String>>()
+        try {
+            mux.openStream("session/searchStream", args).collect { item ->
+                val frame = runCatching { decodeFromJsonElement(SessionSearchFrame.serializer(), item) }.getOrNull()
+                    ?: return@collect
+                if (searchGeneration.get() != generation) return@collect
+                when (frame.type) {
+                    "matches" -> {
+                        hits += frame.items.map { it.sessionId to it.snippet }
+                        if (host == activeHostKey) _searchResults.value = hits.toList()
+                    }
+                    "done" -> if (!frame.available) {
+                        _contentSearchAvailable.value = false
+                        _searchResults.value = emptyList()
+                    } else if (host == activeHostKey) {
+                        _searchResults.value = hits.toList()
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RemoteStreamException) {
+            // A carrier failure is the connection's business (the banner reports it), and a partial
+            // result set is still true. A business refusal is this deployment lacking content search.
+            if (!e.carrier && searchGeneration.get() == generation) {
                 _contentSearchAvailable.value = false
                 _searchResults.value = emptyList()
             }
+        } catch (_: Exception) {
+            if (searchGeneration.get() == generation) _searchResults.value = emptyList()
         }
     }
 

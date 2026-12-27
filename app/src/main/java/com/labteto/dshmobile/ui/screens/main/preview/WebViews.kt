@@ -11,12 +11,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.labteto.dshmobile.core.markdown.HtmlSanitizer
+import com.labteto.dshmobile.core.session.WorkspaceRoot
 import com.labteto.dshmobile.core.session.PreviewLink
 import com.labteto.dshmobile.core.session.classifyPreviewLink
 import com.labteto.dshmobile.core.wire.dto.WorkspaceByteReadOptions
 import com.labteto.dshmobile.data.SessionStore
 import com.labteto.dshmobile.ui.screens.main.ComposerKey
 import com.labteto.dshmobile.ui.screens.main.requireValue
+import com.labteto.dshmobile.ui.screens.main.workspaceAbsolutePath
+import com.labteto.dshmobile.ui.screens.main.workspaceLocation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -51,6 +54,7 @@ internal fun SandboxedWebView(
     store: SessionStore,
     key: ComposerKey,
     documentPath: String,
+    root: WorkspaceRoot?,
     html: String,
     mime: String,
     modifier: Modifier = Modifier,
@@ -109,8 +113,10 @@ internal fun SandboxedWebView(
                             val bytes = runBlocking(Dispatchers.IO) {
                                 withTimeout(10000) {
                                     val api = store.apiForHost(key.host) ?: return@withTimeout null
+                                    val location = workspaceLocation(root, relative) ?: return@withTimeout null
+                                    val documentAbsolute = workspaceAbsolutePath(root?.path, documentPath) ?: return@withTimeout null
                                     val data = api.workspaceFileReadBytes(
-                                        key.sessionId, relative, WorkspaceByteReadOptions(baseFile = documentPath),
+                                        key.sessionId, location, WorkspaceByteReadOptions(baseFile = documentAbsolute),
                                     ).requireValue()
                                     if ((data.bytes ?: 0) > 4 * 1024 * 1024 || data.data.size > 4 * 1024 * 1024) return@withTimeout null
                                     data.data

@@ -66,6 +66,7 @@
     <string name="chat_copy_message">复制消息</string>
     <string name="chat_branch_message">从此处分支</string>
     <string name="chat_queue_title">排队中的回合</string>
+    <string name="chat_queue_resume">继续队列</string>
     <string name="chat_queue_edit">编辑</string>
     <string name="chat_queue_remove">移除</string>
     <string name="chat_queue_steer">引导正在进行的回合</string>

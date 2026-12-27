@@ -12,6 +12,14 @@ data class QuestionWait(val callId: String, val timed: Boolean = false)
 @Serializable
 data class QuestionWaitFrame(val remainingMs: Long)
 
+/** Blocking-deadline handle carried by a 0.4.0 question request's `timeout` field. */
+@Serializable
+data class QuestionTimeout(val id: String)
+
+/** One `userQuestions/watchTimeout` frame: remaining duration, or permanent hold. */
+@Serializable
+data class QuestionTimeoutFrame(val remainingMs: Long? = null, val held: Boolean? = null)
+
 @Serializable
 data class ContinuedQuestion(val callId: String, val questions: List<AskUserQuestionItem>, val state: String)
 

@@ -108,6 +108,7 @@
     <string name="chat_copy_message">Copy message</string>
     <string name="chat_branch_message">Branch from here</string>
     <string name="chat_queue_title">Queued turns</string>
+    <string name="chat_queue_resume">Resume queue</string>
     <string name="chat_queue_edit">Edit</string>
     <string name="chat_queue_remove">Remove</string>
     <string name="chat_queue_steer">Steer the running turn</string>
