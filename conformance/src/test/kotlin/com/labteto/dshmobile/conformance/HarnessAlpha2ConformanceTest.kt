@@ -8,18 +8,35 @@ import org.junit.*
 import org.junit.Assert.*
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class HarnessAlpha2ConformanceTest {
     private lateinit var harness: HarnessProcess
     private lateinit var client: HarnessClient
     private lateinit var model: MockModel
 
+    private fun git(directory: File, vararg args: String) {
+        val process = ProcessBuilder(listOf("git") + args).directory(directory).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) {
+            "git ${args.joinToString(" ")} failed: $output"
+        }
+    }
+
     @Before fun boot() {
         Assume.assumeTrue(System.getenv("DSH_LEGACY_CONFORMANCE") != "true")
         Assume.assumeTrue(HarnessProcess.available())
-        model = MockModel.start(listOf("tool_call_success", "success"), toolName = "working_directory", toolArguments = """{"cd":"child"}""")
-        harness = HarnessProcess.start(model)
-        File(harness.workspacePath, "child").mkdirs()
+        model = MockModel.start(listOf("tool_call_success", "success"), toolName = "enter_worktree", toolArguments = """{"name":"harness-tree"}""")
+        val checkout = requireNotNull(HarnessProcess.checkout())
+        val worktreePatch = File(checkout, "packages/experimental/tool-worktree/cordis.patch.yml").readText()
+        harness = HarnessProcess.start(model, worktreePatch)
+        val workspace = File(harness.workspacePath)
+        git(workspace, "init", "-q")
+        git(workspace, "config", "user.email", "conformance@example.invalid")
+        git(workspace, "config", "user.name", "Conformance")
+        File(workspace, "seed.txt").writeText("seed\n")
+        git(workspace, "add", "seed.txt")
+        git(workspace, "commit", "-q", "--no-gpg-sign", "-m", "seed")
         client = HarnessClient(harness)
     }
     @After fun close() {
@@ -28,7 +45,7 @@ class HarnessAlpha2ConformanceTest {
         if (this::model.isInitialized) model.close()
     }
 
-    @Test fun `directory changes publish current projection while session list retains original project`() = runBlocking {
+    @Test fun `host directory moves publish current projection while session list retains original project`() = runBlocking {
         val sid = client.api.sessionCreate(SessionCreateRequest(cwd = harness.workspacePath)).featureValue().sessionId
         client.mux.start()
         withTimeout(10_000) { client.mux.awaitOpen() }
@@ -47,8 +64,8 @@ class HarnessAlpha2ConformanceTest {
                     }
                 }
             }
-            val change = events.lastOrNull { it.type == "working-directory/change" } ?: error("no directory change: $events")
-            val expected = File(harness.workspacePath, "child").canonicalFile
+            val change = events.lastOrNull { it.type == "workspace-root/change" } ?: error("no workspace root change: $events")
+            val expected = File(File(harness.workspacePath, ".agents"), "worktrees/harness-tree").canonicalFile
             assertEquals(expected, File(change.data.jsonObject.getValue("cwd").jsonPrimitive.content).canonicalFile)
             val projection = requireNotNull(client.api.sessionProjections(sid).featureValue())
             assertEquals("sequenced", projection.kind)
