@@ -75,7 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.ui.theme.Ds
-import com.labteto.dshmobile.core.markdown.safeHttpUrl
+import com.labteto.dshmobile.core.markdown.safeLinkUrl
+import com.labteto.dshmobile.core.markdown.inlineCodeHttpUrl
 import com.labteto.dshmobile.core.markdown.InlineSegment
 import com.labteto.dshmobile.core.markdown.MdBlock
 import com.labteto.dshmobile.core.markdown.inlineHtmlToMarkdown
@@ -110,7 +111,7 @@ fun isFolderReference(path: String): Boolean {
 /**
  * Block-level Markdown renderer: fenced code blocks, #-#### headings, bullet and
  * ordered lists, blockquotes, and paragraphs with inline **bold**, *italic*,
- * `code` chips and [links](https://example.com). Tables render as plain text.
+ * `code` chips, explicit links and bare GFM links. Tables render as plain text.
  *
  * ## One selection for the whole block of Markdown
  *
@@ -355,10 +356,10 @@ private fun InlineMarkdown(text: String, style: TextStyle, modifier: Modifier = 
                 val offset = layout?.getOffsetForPosition(position) ?: return@detectTapWithoutStealingPress
                 if (result.getStringAnnotations("path", offset, offset).isNotEmpty()) return@detectTapWithoutStealingPress
                 result.getStringAnnotations("url", offset, offset).firstOrNull()?.item?.let { raw ->
-                    // http(s) goes to the browser, anything else is treated as a path into the
-                    // session's own files. The scheme check lives in core so a reply cannot smuggle
-                    // `intent:`/`file:` past this handler by dressing it up as a link.
-                    val url = safeHttpUrl(raw)
+                    // http(s) and mailto open externally, anything else is treated as a path into
+                    // the session's own files. The scheme check lives in core so a reply cannot
+                    // smuggle `intent:`/`file:` past this handler by dressing it up as a link.
+                    val url = safeLinkUrl(raw)
                     if (url != null) runCatching { uriHandler.openUri(url) }
                     else com.labteto.dshmobile.ui.screens.main.previewPath(raw)?.let { openWorkspaceReference(it, openFile, openFolder) }
                 }
@@ -441,9 +442,18 @@ private class InlineSpans(private val codeStyle: TextStyle, private val colors: 
                 is InlineSegment.Strikethrough -> builder.withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
                     emit(segment.segments)
                 }
-                is InlineSegment.Code -> builder.withStyle(
-                    SpanStyle(fontFamily = codeStyle.fontFamily, color = codeStyle.color),
-                ) { builder.append(segment.text) }
+                is InlineSegment.Code -> {
+                    // Parity with the desktop renderer: a code token that is exactly one absolute
+                    // HTTP(S) URL keeps its code face and becomes a safe external link.
+                    val url = inlineCodeHttpUrl(segment.text)
+                    val style = SpanStyle(
+                        fontFamily = codeStyle.fontFamily,
+                        color = if (url != null) colors.accent else codeStyle.color,
+                    )
+                    if (url != null) builder.pushStringAnnotation("url", url)
+                    builder.withStyle(style) { builder.append(segment.text) }
+                    if (url != null) builder.pop()
+                }
                 is InlineSegment.Math -> {
                     // The TeX travels as an annotation so the layout pass can find the slots and give
                     // each one the size its formula actually wants.
@@ -452,7 +462,7 @@ private class InlineSpans(private val codeStyle: TextStyle, private val colors: 
                     builder.pop()
                 }
                 is InlineSegment.Link -> {
-                    val path = if (safeHttpUrl(segment.url) == null) com.labteto.dshmobile.ui.screens.main.previewPath(segment.url) else null
+                    val path = if (safeLinkUrl(segment.url) == null) com.labteto.dshmobile.ui.screens.main.previewPath(segment.url) else null
                     builder.pushStringAnnotation("url", segment.url)
                     if (path != null) {
                         // A path into the session's workspace is an artifact, not a web link: it is

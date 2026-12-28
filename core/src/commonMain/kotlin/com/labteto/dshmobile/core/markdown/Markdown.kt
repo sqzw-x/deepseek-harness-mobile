@@ -7,8 +7,8 @@ package com.labteto.dshmobile.core.markdown
  * Supports: fenced code blocks, # through #### headings, bullet and ordered
  * lists (nested by indentation), blockquotes, horizontal rules, GFM pipe
  * tables with per-column alignment, and paragraphs. Inline markup — **bold**,
- * *italic*, ~~strikethrough~~, `code` and [links](url) — is parsed into
- * segments the UI layer styles.
+ * *italic*, ~~strikethrough~~, `code`, [links](url), and bare GFM autolinks —
+ * is parsed into segments the UI layer styles.
  *
  * The parser is deterministic and line-based; unknown constructs fall through
  * to paragraphs rather than being dropped.
@@ -327,7 +327,7 @@ fun parseInlineSegments(text: String): List<InlineSegment> {
     var i = 0
     fun flush() {
         if (sb.isNotEmpty()) {
-            segments += InlineSegment.Plain(sb.toString())
+            segments.addAll(linkifyPlainText(sb.toString()))
             sb.clear()
         }
     }

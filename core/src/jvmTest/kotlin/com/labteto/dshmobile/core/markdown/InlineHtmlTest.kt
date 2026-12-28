@@ -32,6 +32,7 @@ class InlineHtmlTest {
         assertEquals("see [the docs](https://example.com/a) now", convert("see <a href=\"https://example.com/a\">the docs</a> now"))
         assertEquals("[guide](docs/guide.md)", convert("<a href='docs/guide.md'>guide</a>"))
         assertEquals("[x](https://en.wikipedia.org/wiki/Foo_(bar%29)", convert("<a href=\"https://en.wikipedia.org/wiki/Foo_(bar)\">x</a>"))
+        assertEquals("[mail](mailto:dev@example.com)", convert("<a href=\"mailto:dev@example.com\">mail</a>"))
     }
 
     @Test

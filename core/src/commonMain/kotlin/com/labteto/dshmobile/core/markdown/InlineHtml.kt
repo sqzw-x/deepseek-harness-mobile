@@ -125,6 +125,6 @@ private class Converter {
     private fun attribute(pattern: Regex, attributes: String): String? =
         pattern.find(attributes)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }?.takeIf { it.isNotBlank() }
 
-    /** An http(s) link, or a relative one. Anything with another scheme is shown as plain text. */
-    private fun usable(href: String): Boolean = safeHttpUrl(href) != null || !href.contains(':')
+    /** An http(s) or mailto link, or a relative one. Other schemes stay plain text. */
+    private fun usable(href: String): Boolean = safeLinkUrl(href) != null || !href.contains(':')
 }

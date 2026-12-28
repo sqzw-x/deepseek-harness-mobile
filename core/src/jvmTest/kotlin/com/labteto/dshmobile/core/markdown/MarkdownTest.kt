@@ -257,6 +257,247 @@ class MarkdownTest {
         )
     }
 
+    // ---- Autolinks -------------------------------------------------------------
+
+    @Test
+    fun `bare http links in prose become links`() {
+        val page = "http://192.168.0.2:8080/"
+        val apk = "http://192.168.0.2:8080/dsh-v0.16.0-sqzwx.20-debug-r2.apk"
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("下载页："),
+                InlineSegment.Link(page, page),
+                InlineSegment.Plain("\nAPK 直链："),
+                InlineSegment.Link(apk, apk),
+            ),
+            parseInlineSegments("下载页：$page\nAPK 直链：$apk"),
+        )
+    }
+
+    @Test
+    fun `autolinks end before cjk punctuation and emoji like the desktop parser`() {
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("工作台还在 "),
+                InlineSegment.Link("http://127.0.0.1:8790/", "http://127.0.0.1:8790/"),
+                InlineSegment.Plain("。建议先彩排；如果超过 18 分钟"),
+            ),
+            parseInlineSegments("工作台还在 http://127.0.0.1:8790/。建议先彩排；如果超过 18 分钟"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("见 "),
+                InlineSegment.Link("https://example.com", "https://example.com"),
+                InlineSegment.Plain("，然后"),
+            ),
+            parseInlineSegments("见 https://example.com，然后"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("（"),
+                InlineSegment.Link("https://example.com/a?b=1", "https://example.com/a?b=1"),
+                InlineSegment.Plain("）"),
+            ),
+            parseInlineSegments("（https://example.com/a?b=1）"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("见 "),
+                InlineSegment.Link("www.example.com/a", "http://www.example.com/a"),
+                InlineSegment.Plain(".。"),
+            ),
+            parseInlineSegments("见 www.example.com/a.。"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Link("https://a.com/x", "https://a.com/x"),
+                InlineSegment.Plain("、"),
+                InlineSegment.Link("https://b.com/y", "https://b.com/y"),
+                InlineSegment.Plain("。"),
+            ),
+            parseInlineSegments("https://a.com/x、https://b.com/y。"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("（"),
+                InlineSegment.Link("www.example.com/a", "http://www.example.com/a"),
+                InlineSegment.Plain("）后"),
+            ),
+            parseInlineSegments("（www.example.com/a）后"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("😀参见（"),
+                InlineSegment.Link("https://example.com/a_(b)", "https://example.com/a_(b)"),
+                InlineSegment.Plain("），再看"),
+            ),
+            parseInlineSegments("😀参见（https://example.com/a_(b)），再看"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("加入群聊："),
+                InlineSegment.Link(
+                    "https://qm.qq.com/cgi-bin/qm/qr?k=Abc%2BDef%2Fghi%3D%3D&authKey=tok%252Fvalue%253D&noverify=0",
+                    "https://qm.qq.com/cgi-bin/qm/qr?k=Abc%2BDef%2Fghi%3D%3D&authKey=tok%252Fvalue%253D&noverify=0",
+                ),
+                InlineSegment.Plain("，欢迎。"),
+            ),
+            parseInlineSegments("加入群聊：https://qm.qq.com/cgi-bin/qm/qr?k=Abc%2BDef%2Fghi%3D%3D&authKey=tok%252Fvalue%253D&noverify=0，欢迎。"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("[x "),
+                InlineSegment.Link("https://example.com/docs/Kit?s=K", "https://example.com/docs/Kit?s=K"),
+                InlineSegment.Plain("。后"),
+            ),
+            parseInlineSegments("[x https://example.com/docs/Kit?s=K。后"),
+        )
+        for (prefix in listOf("", "[x ")) {
+            val before = if (prefix.isEmpty()) emptyList() else listOf(InlineSegment.Plain(prefix))
+            assertEquals(
+                before + listOf(
+                    InlineSegment.Link("https://example.com/a", "https://example.com/a"),
+                    InlineSegment.Plain("😀下一句"),
+                ),
+                parseInlineSegments(prefix + "https://example.com/a😀下一句"),
+            )
+            assertEquals(
+                before + listOf(
+                    InlineSegment.Link("https://example.com/a", "https://example.com/a"),
+                    InlineSegment.Plain("\u3000下一句"),
+                ),
+                parseInlineSegments(prefix + "https://example.com/a\u3000下一句"),
+            )
+            assertEquals(
+                before + listOf(
+                    InlineSegment.Link("https://example.com/a𝒳b", "https://example.com/a𝒳b"),
+                    InlineSegment.Plain(" ok"),
+                ),
+                parseInlineSegments(prefix + "https://example.com/a𝒳b ok"),
+            )
+        }
+        assertEquals(
+            listOf(
+                InlineSegment.Link("https://zh.wikipedia.org/wiki/中文", "https://zh.wikipedia.org/wiki/中文"),
+                InlineSegment.Plain("（消歧义）"),
+            ),
+            parseInlineSegments("https://zh.wikipedia.org/wiki/中文（消歧义）"),
+        )
+    }
+
+    @Test
+    fun `autolinks nest in emphasis and leave following markdown to the inline grammar`() {
+        assertEquals(
+            listOf(
+                InlineSegment.Link("https://example.com/a", "https://example.com/a"),
+                InlineSegment.Plain("，"),
+                InlineSegment.Bold(listOf(InlineSegment.Plain("下一句"))),
+            ),
+            parseInlineSegments("https://example.com/a，**下一句**"),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("预览在 "),
+                InlineSegment.Bold(listOf(
+                    InlineSegment.Link("https://example.com/a", "https://example.com/a"),
+                )),
+                InlineSegment.Plain("（PR #1）"),
+            ),
+            parseInlineSegments("预览在 **https://example.com/a**（PR #1）"),
+        )
+    }
+
+    @Test
+    fun `bare links keep letters punctuation authored links and angle autolinks`() {
+        val wiki = "https://zh.wikipedia.org/wiki/中文_(消歧义)?q=a,b"
+        assertEquals(
+            listOf(
+                InlineSegment.Link(wiki, wiki),
+                InlineSegment.Plain(" ok"),
+            ),
+            parseInlineSegments("$wiki ok"),
+        )
+        assertEquals(
+            listOf(InlineSegment.Link("https://example.com/。a", "https://example.com/。a")),
+            parseInlineSegments("<https://example.com/。a>"),
+        )
+        assertEquals(
+            listOf(InlineSegment.Link("link", "https://example.com/。a")),
+            parseInlineSegments("[link](https://example.com/。a)"),
+        )
+    }
+
+    @Test
+    fun `www and email autolinks match gfm literals`() {
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("Mixed "),
+                InlineSegment.Strikethrough(listOf(InlineSegment.Plain("gone"))),
+                InlineSegment.Plain(" text with "),
+                InlineSegment.Link("www.example.com", "http://www.example.com"),
+                InlineSegment.Plain(" literal and "),
+                InlineSegment.Link("user@example.com", "mailto:user@example.com"),
+                InlineSegment.Plain(" email."),
+            ),
+            parseInlineSegments("Mixed ~~gone~~ text with www.example.com literal and user@example.com email."),
+        )
+        assertEquals(
+            listOf(
+                InlineSegment.Plain("联系 "),
+                InlineSegment.Link("user@example.com", "mailto:user@example.com"),
+                InlineSegment.Plain("."),
+            ),
+            parseInlineSegments("联系 user@example.com."),
+        )
+        assertEquals(
+            listOf(InlineSegment.Plain("user@localhost")),
+            parseInlineSegments("user@localhost"),
+        )
+    }
+
+    @Test
+    fun `code math and other schemes stay literal`() {
+        assertEquals(
+            listOf(InlineSegment.Code("https://example.com/token")),
+            parseInlineSegments("`https://example.com/token`"),
+        )
+        assertEquals(
+            listOf(InlineSegment.Code("curl https://example.com/token")),
+            parseInlineSegments("`curl https://example.com/token`"),
+        )
+        assertEquals(
+            listOf(InlineSegment.Math("https://example.com/token")),
+            parseInlineSegments("\$https://example.com/token\$"),
+        )
+        assertEquals(
+            listOf(InlineSegment.Plain("javascript:alert(1) file:///etc/passwd")),
+            parseInlineSegments("javascript:alert(1) file:///etc/passwd"),
+        )
+        assertEquals(
+            listOf(InlineSegment.Plain("xhttps://example.com awww.example.com")),
+            parseInlineSegments("xhttps://example.com awww.example.com"),
+        )
+    }
+
+    @Test
+    fun `complete http inline code and safe link schemes use the desktop contract`() {
+        val local = "http://127.0.0.1:3199/?demo=1"
+        val remote = "https://example.com/preview?q=one%20two#result"
+        assertEquals(local, inlineCodeHttpUrl(local))
+        assertEquals(remote, inlineCodeHttpUrl(remote))
+        assertEquals("https://example.com", safeLinkUrl(" https://example.com "))
+        assertEquals("mailto:user@example.com", safeLinkUrl("mailto:user@example.com"))
+        assertNull(inlineCodeHttpUrl("curl $local"))
+        assertNull(inlineCodeHttpUrl("javascript:alert(1)"))
+        assertNull(inlineCodeHttpUrl("mailto:dev@example.com"))
+        assertNull(inlineCodeHttpUrl("  $local  "))
+        assertNull(inlineCodeHttpUrl("http://"))
+        assertNull(safeLinkUrl("javascript:alert(1)"))
+        assertNull(safeLinkUrl("file:///etc/passwd"))
+        assertNull(safeLinkUrl("mailto:"))
+        assertNull(safeLinkUrl("mailto:user name@example.com"))
+    }
+
     // ---- safeHttpUrl ----------------------------------------------------------
 
     @Test
