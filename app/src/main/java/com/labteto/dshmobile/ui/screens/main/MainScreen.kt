@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -123,6 +124,12 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     val automationAvailable by store.automationAvailable.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { store.refreshSessionsIfStale() } }
+    // Reading acknowledgements follow the main view's resumed lifecycle, the mobile equivalent of
+    // the desktop visible, focused window gate. Pausing stops writes; resuming retries once.
+    LifecycleResumeEffect(Unit) {
+        store.setMainViewForeground(true)
+        onPauseOrDispose { store.setMainViewForeground(false) }
+    }
 
     val toast = rememberDsToast()
     val unsupportedAutomation = stringResource(R.string.ux_b_automation_unavailable)

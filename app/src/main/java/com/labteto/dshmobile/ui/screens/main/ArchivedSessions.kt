@@ -1,6 +1,5 @@
 package com.labteto.dshmobile.ui.screens.main
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -38,7 +35,6 @@ import com.labteto.dshmobile.ui.components.DsIconButton
 import com.labteto.dshmobile.ui.components.DsSearchField
 import com.labteto.dshmobile.ui.components.EmptyHero
 import com.labteto.dshmobile.ui.components.relativeTime
-import com.labteto.dshmobile.ui.components.mascotPainter
 import com.labteto.dshmobile.ui.components.rememberDsHaptics
 import com.labteto.dshmobile.ui.theme.DsSpacing
 import com.labteto.dshmobile.ui.theme.DsTheme
@@ -56,8 +52,8 @@ import java.util.Locale
  * back.
  *
  * Ink layout: a search plate, then the sessions grouped the way the design groups them — this
- * week, this month, and then older months by name — as hairline-separated rows with the mascot at
- * rest beside each title. The row's only action is restore; archiving changes nothing about the
+ * week, this month, and then older months by name — as hairline-separated rows with the status
+ * mark beside each title. The row's only action is restore; archiving changes nothing about the
  * session, so destructive actions stay out of this surface (the host has no session-delete API).
  */
 @Composable
@@ -151,16 +147,17 @@ private fun ArchiveRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = DsSpacing.tiny, vertical = DsSpacing.small),
+            .heightIn(min = 44.dp)
+            .padding(horizontal = DsSpacing.tiny, vertical = DsSpacing.tiny),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(DsSpacing.medium),
+        horizontalArrangement = Arrangement.spacedBy(DsSpacing.small),
     ) {
-        StaticMascot(30.dp)
+        // Archived rows suppress unread and idle marks; live work still stays visible.
+        SessionStatusMark(session, showUnread = false)
         Column(Modifier.weight(1f)) {
             Text(
                 session.title?.takeIf { it.isNotBlank() } ?: session.sessionId,
-                style = DsType.rowTitle,
+                style = DsType.std14Strong,
                 color = colors.labelPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -170,7 +167,7 @@ private fun ArchiveRow(
                     relativeTime(session.updatedAt),
                     folder?.let { technicalDisplay(it) },
                 ).joinToString(" · "),
-                style = DsType.small13,
+                style = DsType.caption11,
                 color = colors.labelTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -223,18 +220,6 @@ private fun archiveGroups(
         groups.getOrPut(label) { mutableListOf() }.add(row)
     }
     return groups.map { (label, entries) -> ArchiveGroup(label, entries) }
-}
-
-/** The mascot at rest, drawn without the shared mark's idle float: an archived list may hold many rows and none of them should keep an animation alive. */
-@Composable
-private fun StaticMascot(size: androidx.compose.ui.unit.Dp) {
-    val colors = DsTheme.colors
-    Image(
-        painter = mascotPainter(),
-        contentDescription = null,
-        colorFilter = ColorFilter.tint(colors.labelDimmed),
-        modifier = Modifier.size(size * 0.82f).alpha(0.8f),
-    )
 }
 
 /** Last path segment, so a row can name the project rather than print the whole path twice. */

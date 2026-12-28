@@ -423,10 +423,13 @@ The streams this app opens:
 | `session/control` | complete `baseline` | projections for every live session (one `changes:[{key,val}]` frame per committed event from 0.2.2; one `key`/`value` frame through 0.2.1), and queue and jobs from a 0.1.6 host |
 | `session/follow` | complete `snapshot` (+ `assistantStream` baseline) | one session's journal, and the reply being written |
 | `workspace/follow` | complete `baseline` | the workspace registry, its default environments (0.4.0), its archive set and (0.1.7) its pin set |
+| `sessionStatus/follow` | complete `baseline` | host reading records per session (`completedTurn`, `failed`, `readTurn`, `manualUnread`), then whole-record `changed` frames (0.4.0) |
 | `job/list` | `{type:"rows",jobs}` | the open session's background jobs, whole-set on every change (0.1.7) |
 | `job/follow` | `opened` | one job's retained output, then its settled state (0.1.7; opened from the Jobs card) |
 | `workspaceFiles/changes` | `{kind:"ready"}` | invalidations for one open preview's file (0.1.7 took a `path`; 0.4.0 takes a `location`) |
 | `session/searchStream` | `matches` then `done` | ranked content-search hits for one query (0.4.0) |
+
+`sessionStatus/follow` carries the Host's shared reading reminders, not Session events. A reading record is unread when `manualUnread` is set or the latest `completedTurn` is past `readTurn`, and `failed` marks that completion's error outcome; the mobile list shows it as the green or red dot. Opening a visible session acknowledges the loaded completed turn, and entering a session clears its manual reminder through `sessionStatus/mark` (`read`, `acknowledge`, or `unread`). Restarting the Host discards these records. `api-session/status` and the list baseline carry a session's own running state; a parent does not inherit a child's, though the list counts direct running subagents separately.
 
 **`$events`** is the connection's liveness source, opened unconditionally rather
 than on demand. Its four frame kinds:

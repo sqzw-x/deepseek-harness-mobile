@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import com.labteto.dshmobile.ui.components.clickable
@@ -74,7 +73,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -120,7 +118,6 @@ import com.labteto.dshmobile.ui.components.StateDot
 import com.labteto.dshmobile.ui.components.StateDotState
 import com.labteto.dshmobile.ui.components.clickableWithHold
 import com.labteto.dshmobile.ui.components.rememberCopier
-import com.labteto.dshmobile.ui.components.mascotPainter
 import com.labteto.dshmobile.ui.components.rememberDsHaptics
 import com.labteto.dshmobile.ui.components.rememberDsToast
 import com.labteto.dshmobile.ui.components.rememberPullToRefresh
@@ -373,8 +370,7 @@ fun ChatListDrawer(
     // row would be placed between, and an archived row is not part of any order.
     val reorderEnabled = !sortByRecency && filter == DrawerFilter.All && query.isBlank() &&
         connection.phase == ConnectionPhase.CONNECTED
-    val runningCount = listable.count { it.running }
-    val needsYouCount = listable.count { it.pendingInteraction != null }
+    val filterCounts = remember(listable, nestedIds) { sessionFilterCounts(listable, nestedIds) }
     val pinnedRows = pinnedIds.orEmpty().mapNotNull { id -> listable.firstOrNull { it.sessionId == id } }
 
     /** Depth-first expansion of one top-level session, honouring each row's collapse state. */
@@ -615,19 +611,19 @@ fun ChatListDrawer(
         Box(contentAlignment = Alignment.Center) {
             FadingChipRow(fadeColor = colors.sidebar, modifier = Modifier.alpha(chipsAlpha)) {
                 DsFilterChip(
-                    label = stringResource(R.string.ink_chat_filter_all, listable.size),
+                    label = stringResource(R.string.ink_chat_filter_all, filterCounts.all),
                     selected = filter == DrawerFilter.All,
                     onClick = { filter = DrawerFilter.All },
                 )
                 DsFilterChip(
-                    label = stringResource(R.string.ink_chat_filter_running, runningCount),
+                    label = stringResource(R.string.ink_chat_filter_running, filterCounts.running),
                     selected = filter == DrawerFilter.Running,
                     onClick = { filter = DrawerFilter.Running },
                 )
                 DsFilterChip(
-                    label = stringResource(R.string.ink_chat_filter_needs_you, needsYouCount),
+                    label = stringResource(R.string.ink_chat_filter_needs_you, filterCounts.needsYou),
                     selected = filter == DrawerFilter.NeedsYou,
-                    warn = needsYouCount > 0,
+                    warn = filterCounts.needsYou > 0,
                     onClick = { filter = DrawerFilter.NeedsYou },
                 )
                 DsFilterChip(
@@ -789,7 +785,7 @@ fun ChatListDrawer(
                 }
 
                 fun passes(session: SessionRow): Boolean = when (filter) {
-                    DrawerFilter.Running -> session.running
+                    DrawerFilter.Running -> sessionIsRunning(session)
                     DrawerFilter.NeedsYou -> session.pendingInteraction != null
                     else -> true
                 }
@@ -1273,7 +1269,7 @@ private fun ProjectHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = DsSpacing.small)
+            .padding(top = DsSpacing.tiny)
             .reorderPresentation(reorder, if (drag != null) blockKey else null, blockKey)
             .clip(DsShapes.row)
             .background(if (held) colors.bgLayer2 else Color.Transparent)
@@ -1283,7 +1279,7 @@ private fun ProjectHeader(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = DsSizes.touchTarget)
+                .heightIn(min = DsSizes.buttonCompact)
                 .clickable(role = Role.Button, onClickLabel = toggleLabel) {
                     haptics.tap()
                     onToggle()
@@ -1298,13 +1294,13 @@ private fun ProjectHeader(
                 }
                 .padding(horizontal = DsSpacing.small),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DsSpacing.small),
+            horizontalArrangement = Arrangement.spacedBy(DsSpacing.tiny),
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = colors.labelTertiary,
-                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevron },
+                modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = chevron },
             )
             Text(
                 title.uppercase(),
@@ -1336,7 +1332,7 @@ private fun DateHeading(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * The one session that needs a person: mascot, amber label, its title, what the harness is asking
+ * The one session that needs a person: warning dot, amber label, its title, what the harness is asking
  * to run, and the two decisions.
  *
  * The card is the mock's pinned approval, not a second copy of the row: approving from here is the
@@ -1363,8 +1359,8 @@ private fun NeedsYouCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MascotMark(state = MascotState.NeedsYou, size = 26.dp)
-                Spacer(Modifier.width(8.dp))
+                StateDot(StateDotState.Warning, size = 10.dp)
+                Spacer(Modifier.width(6.dp))
                 Text(
                     stringResource(R.string.chatlist_needs_action).uppercase(),
                     style = DsType.label12,
@@ -1442,7 +1438,7 @@ private fun NeedsYouCard(
 }
 
 /**
- * One session row: the mascot avatar, its title, a status line, and how long ago it changed.
+ * One session row: a desktop-style status mark, its title, a compact status line, and how long ago it changed.
  *
  * [depth] indents the row under whatever spawned it, and a row with [childCount] subagents carries
  * a disclosure chevron. [index] drives the cheap arrival stagger — the first few rows rise in, the
@@ -1491,19 +1487,13 @@ private fun SessionRowItem(
         animationSpec = DsAnimations.chevron,
         label = "sessionChevron",
     )
-    val avatarTint = when {
-        session.pendingInteraction != null -> colors.warn
-        session.running -> colors.accent
-        isCurrent -> colors.accent
-        else -> colors.labelDimmed
-    }
     val status = statusLine(session)
 
     Box {
         Row(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(start = (depth * 18).dp)
+                .padding(start = (depth * 14).dp)
                 .arrival(index)
                 // Raised, dimmed or following the finger: see reorderPresentation. Before the clip and
                 // fill so the whole drawn row moves, not just its contents.
@@ -1544,22 +1534,22 @@ private fun SessionRowItem(
                             }
                         }
                     }
-                    .padding(start = DsSpacing.small, end = DsSpacing.small, top = 10.dp, bottom = 10.dp),
+                    .padding(start = DsSpacing.xsmall, end = DsSpacing.xsmall, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.small),
             ) {
-                SessionAvatar(avatarTint, if (depth > 0) 26.dp else 32.dp)
+                SessionStatusMark(session)
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = displaySessionTitle(session),
-                        style = DsType.rowTitle,
+                        style = DsType.std14Strong,
                         color = colors.labelPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = status,
-                        style = DsType.small13,
+                        style = DsType.caption11,
                         color = if (session.pendingInteraction != null) colors.warnLabel else colors.labelTertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1676,25 +1666,20 @@ private fun SessionRowItem(
     }
 }
 
-/** The mascot avatar at row scale: a static tinted mark, not an animated one per visible row. */
-@Composable
-private fun SessionAvatar(tint: Color, size: androidx.compose.ui.unit.Dp) {
-    Image(
-        painter = mascotPainter(),
-        contentDescription = null,
-        colorFilter = ColorFilter.tint(tint),
-        modifier = Modifier.size(size),
-    )
-}
-
 /** "Streaming · todos-api" / "Needs you" / "Idle · home". Real facts only. */
 @Composable
 private fun statusLine(session: SessionRow): String {
-    val state = when {
-        session.running -> stringResource(R.string.ink_chat_streaming)
-        session.pendingInteraction != null -> stringResource(R.string.chatlist_needs_action)
-        session.origin == "subagent" -> stringResource(R.string.chatlist_subagents)
-        else -> stringResource(R.string.chat_status_idle)
+    val state = when (sessionStatusMark(session)) {
+        SessionStatusMark.NeedsYou -> stringResource(R.string.chatlist_needs_action)
+        SessionStatusMark.Running -> stringResource(R.string.ink_chat_streaming)
+        SessionStatusMark.Subagents -> stringResource(R.string.chatlist_subagents)
+        SessionStatusMark.UnreadDone -> stringResource(R.string.common_done)
+        SessionStatusMark.UnreadFailed -> stringResource(R.string.common_error)
+        SessionStatusMark.Idle -> if (session.origin == "subagent") {
+            stringResource(R.string.chatlist_subagents)
+        } else {
+            stringResource(R.string.chat_status_idle)
+        }
     }
     val place = session.cwd?.takeIf { it.isNotBlank() }?.let { basename(it) }
     return listOfNotNull(state, place).joinToString(" · ")
@@ -1734,27 +1719,22 @@ private fun Modifier.arrival(index: Int): Modifier {
 @Composable
 private fun SearchResultRow(hit: SearchHit, index: Int, onOpen: () -> Unit) {
     val colors = DsTheme.colors
-    val avatarTint = when {
-        hit.session.pendingInteraction != null -> colors.warn
-        hit.session.running -> colors.accent
-        else -> colors.labelDimmed
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .arrival(index)
             .clip(DsShapes.row)
             .clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = DsSpacing.small, vertical = 10.dp),
+            .padding(horizontal = DsSpacing.xsmall, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(DsSpacing.small),
     ) {
-        SessionAvatar(avatarTint, 28.dp)
+        SessionStatusMark(hit.session)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = displaySessionTitle(hit.session),
-                    style = DsType.rowTitle,
+                    style = DsType.std14Strong,
                     color = colors.labelPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

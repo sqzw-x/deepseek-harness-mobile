@@ -75,6 +75,10 @@ import com.labteto.dshmobile.core.wire.dto.SessionProjectionsBlock
 import com.labteto.dshmobile.core.wire.dto.SessionPromptRequest
 import com.labteto.dshmobile.core.wire.dto.SessionRenameRequest
 import com.labteto.dshmobile.core.wire.dto.SessionResumeQueueRequest
+import com.labteto.dshmobile.core.wire.dto.SessionReadAction
+import com.labteto.dshmobile.core.wire.dto.SessionReadFrame
+import com.labteto.dshmobile.core.wire.dto.SessionReadFrameSerializer
+import com.labteto.dshmobile.core.wire.dto.SessionReadState
 import com.labteto.dshmobile.core.wire.dto.SessionSelectModelRequest
 import com.labteto.dshmobile.core.wire.dto.SessionSearchFrame
 import com.labteto.dshmobile.core.wire.dto.SessionStatsView
@@ -185,6 +189,12 @@ data class SessionRow(
      * ordinary session. See [subagentIdentityOf].
      */
     val subagent: SubagentIdentity? = null,
+    /** Running direct subagent children of this Session; the parent's own [running] stays independent. */
+    val runningSubagentCount: Int = 0,
+    /** Host-confirmed unread completion or explicit unread mark. */
+    val completionUnread: Boolean = false,
+    /** The unread completion ended with an execution error this Host observed. */
+    val completionFailed: Boolean = false,
 )
 
 /** One renderable workspace row. */
@@ -316,26 +326,6 @@ internal fun nextHasMore(freshCount: Int, hostHasMore: Boolean, overDelivered: B
 private const val INBOX_PROJECTION = "inbox"
 
 /** Projection key carrying a session's agent preset; harness rows have no top-level field for it. */
-/**
- * The sessions with a running descendant: the parents whose row should read as running.
- *
- * The host reports activity on the session that has the turn, and a subagent's turn is its own
- * row's, so the parent that spawned it stays idle in `session/list` while the work happens. The
- * desktop rolls that fact up the chain; this is the same walk. Cycles are guarded because the
- * lineage is the host's, and a malformed one must not spin.
- */
-internal fun ancestorsOfRunning(sessions: Map<String, SessionRow>): Set<String> {
-    val busy = HashSet<String>()
-    for (row in sessions.values) {
-        if (!row.running) continue
-        var cursor = row.parentSessionId
-        while (cursor != null && busy.add(cursor)) cursor = sessions[cursor]?.parentSessionId
-    }
-    // A walk stops at a session already in the set: everything above it was collected by the walk
-    // that put it there, so the chain is complete without visiting it twice.
-    return busy
-}
-
 private const val AGENT_PRESET_PROJECTION = "agentPreset"
 
 /** Projection key carrying a parent's direct subagents; `subagents/list` was removed in 0.1.7. */
@@ -690,6 +680,12 @@ class SessionStore @Inject constructor(
     // ------------------------------------------------------------------ internal state (guarded by `lock`)
     private val sessionRows = LinkedHashMap<String, SessionRow>()
     private val runningBySession = HashMap<String, Boolean>()
+    /** Host reading records shared by every Client; kept separately from Session events. */
+    private val readingBySession = HashMap<String, SessionReadState>()
+    /** Whether the current connection generation's reading baseline has arrived. */
+    private var readingReady = false
+    private var readingHostKey: String? = null
+    private var readingStreamToken = 0L
     private val titleBySession = HashMap<String, String>()
 
     /**
@@ -781,6 +777,17 @@ class SessionStore @Inject constructor(
     /** Workspace registry stream. One per connection generation. */
     private var workspaceJob: Job? = null
 
+    /** Host reading-record stream. One per connection generation; a reconnect replaces records. */
+    private var readingJob: Job? = null
+
+    /** Conflated triggers for the visible main-view acknowledgement decision. */
+    private val acknowledgeTicks = Channel<Unit>(Channel.CONFLATED)
+    private val acknowledgementGate = ReadingAcknowledgementGate()
+    /** Lifecycle state of the main view (a resumed MainScreen) plus its current Session view. */
+    private var mainViewForeground = false
+    private var openBindingEpoch = 0L
+    private var currentBodyReady = false
+
     private data class ApprovalRequest(
         val sessionId: String,
         val eventId: String,
@@ -809,6 +816,7 @@ class SessionStore @Inject constructor(
         observeEvents()
         observePermissionSettlement()
         observeRebuildTicks()
+        observeAcknowledgements()
     }
 
     /**
@@ -841,6 +849,42 @@ class SessionStore @Inject constructor(
             for (tick in rebuildTicks) {
                 synchronized(lock) { rebuildCurrentLocked() }
                 delay(REBUILD_INTERVAL_MS)
+            }
+        }
+    }
+    /**
+     * Send one Host-confirmed reading acknowledgement for the selected Session when the main view
+     * is foreground, its body has loaded through the completed turn, and the record needs it.
+     * The Host stream, never an optimistic copy, is what updates the derived row status.
+     */
+    private fun observeAcknowledgements() {
+        scope.launch {
+            for (tick in acknowledgeTicks) {
+                val api = connectionManager.connectedApi ?: continue
+                val decision = synchronized(lock) {
+                    acknowledgementGate.evaluate(
+                        selection = currentId,
+                        foreground = mainViewForeground,
+                        bindingEpoch = openBindingEpoch,
+                        readingReady = readingReady,
+                        recordOf = { id -> if (id == null) null else readingBySession[id] },
+                        bodyLoaded = { turn ->
+                            currentBodyReady && eventsReachCompletedTurn(currentEvents, turn)
+                        },
+                    )
+                } ?: continue
+                val action: SessionReadAction = if (decision.clearManualUnread) {
+                    SessionReadAction.Read(throughTurn = decision.throughTurn)
+                } else {
+                    SessionReadAction.Acknowledge(throughTurn = decision.throughTurn)
+                }
+                when (val result = api.sessionStatusMark(decision.sessionId, action)) {
+                    is RpcResult.Ok -> Unit
+                    is RpcResult.Err -> log("session reading acknowledgement failed: ${result.error.message}")
+                }
+                // Like the desktop frame callback: re-evaluate once the attempt settles. The gate
+                // remembers the attempted turn, so a rejection is not retried in a loop.
+                acknowledgeTicks.trySend(Unit)
             }
         }
     }
@@ -880,9 +924,9 @@ class SessionStore @Inject constructor(
     }
 
     /**
-     * Open the two host-wide streams for this connection generation.
+     * Open the host-wide streams for this connection generation.
      *
-     * Both replace things that used to arrive unbidden on the all-session mux, and both open with
+     * Each replace things that used to arrive unbidden on the all-session mux, and each open with
      * a complete baseline — which is the point: a reconnect replaces the mirror wholesale rather
      * than leaving whatever the old generation last said. They are cancelled and reopened with
      * the generation, because a stream's items are only meaningful within the socket that carries
@@ -910,6 +954,69 @@ class SessionStore @Inject constructor(
                 }
             }.onFailure { log("workspace/follow ended", it) }
         }
+        startReadingStream(mux)
+    }
+
+    /**
+     * Follow the Host reading records for this connection generation.
+     *
+     * A baseline replaces the complete projection, including after reconnect. The generation token
+     * discards frames and failures from a superseded stream, so an old generation cannot reopen or
+     * overwrite the current reading state. Records stay on reconnect while writes are disabled.
+     * A Host `end` reopens the stream on the same connection and waits for a fresh baseline; a
+     * thrown failure leaves reconnection to the connection loop, which starts a new generation.
+     */
+    private fun startReadingStream(mux: com.labteto.dshmobile.core.wire.RemoteStreamMux) {
+        readingJob?.cancel()
+        val token = synchronized(lock) { ++readingStreamToken }
+        val host = activeHostKey
+        var recordsCleared = false
+        synchronized(lock) {
+            recordsCleared = readingBySession.isNotEmpty() && readingHostKey != host
+            if (readingHostKey != host) {
+                readingBySession.clear()
+                readingHostKey = host
+            }
+            readingReady = false
+            if (recordsCleared) emitSessionsLocked()
+        }
+        readingJob = scope.launch {
+            followReadingStream(
+                open = { mux.openStream("sessionStatus/follow") },
+                decode = { decodeOrNull(SessionReadFrameSerializer, it) },
+                isCurrent = { synchronized(lock) { token == readingStreamToken } },
+                onFrame = { handleReadingFrame(token, it) },
+                onEnded = { failure ->
+                    synchronized(lock) {
+                        if (token == readingStreamToken) readingReady = false
+                    }
+                    if (failure != null) log("sessionStatus/follow ended", failure)
+                },
+            )
+        }
+    }
+
+    /** Apply one frame from the current reading stream generation; superseded frames are dropped. */
+    private fun handleReadingFrame(token: Long, frame: SessionReadFrame) {
+        var changed = false
+        when (frame) {
+            is SessionReadFrame.Baseline -> synchronized(lock) {
+                if (token != readingStreamToken) return
+                readingBySession.clear()
+                frame.items.forEach { readingBySession[it.sessionId] = it }
+                readingReady = true
+                changed = true
+                emitSessionsLocked()
+            }
+            is SessionReadFrame.Changed -> synchronized(lock) {
+                if (token != readingStreamToken) return
+                readingBySession[frame.state.sessionId] = frame.state
+                changed = true
+                emitSessionsLocked()
+            }
+            is SessionReadFrame.Unknown -> log("unknown sessionStatus/follow frame ${frame.type}")
+        }
+        if (changed) acknowledgeTicks.trySend(Unit)
     }
 
     /** Decode one stream item, or null when it does not match the expected frame union. */
@@ -1362,11 +1469,9 @@ class SessionStore @Inject constructor(
      */
     private fun handleSessionEvent(sessionId: String, envelope: SessionEventEnvelope) {
         when (envelope.type) {
-            "turn/start" -> {
-                setRunning(sessionId, true)
-                setBlank(sessionId, false)
-            }
-            "turn/end" -> setRunning(sessionId, false)
+            // Running is its own Host state (list baseline + api-session/status), never a parent
+            // rollup or a transcript inference. Turn events only heal the list flags here.
+            "turn/start" -> setBlank(sessionId, false)
             "user/message" -> setBlank(sessionId, false)
             "session/title" -> {
                 val title = envelope.data.jsonObject["title"]?.jsonPrimitive?.contentOrNull
@@ -1475,6 +1580,9 @@ class SessionStore @Inject constructor(
             val existing = sessionRows[item.sessionId]
             val title = titleBySession[item.sessionId]
             val preset = listedAgentPresetLocked(item)
+            // A list change reconciles its own running state; a running session has been prompted.
+            runningBySession[item.sessionId] = item.running
+            if (item.running) engagedSessions.add(item.sessionId)
             // `session-added` may carry less than the list read did, so a row that already knows
             // its identity keeps it instead of being wiped by a frame without projections.
             val subagent = subagentIdentityOf(
@@ -1484,6 +1592,7 @@ class SessionStore @Inject constructor(
             ) ?: existing?.subagent
             val row = existing?.copy(
                 title = title ?: existing.title,
+                running = item.running,
                 blank = effectiveBlank(item.blank, item.sessionId in engagedSessions),
                 parentSessionId = item.parentSessionId,
                 origin = item.origin,
@@ -1494,7 +1603,7 @@ class SessionStore @Inject constructor(
             ) ?: SessionRow(
                 sessionId = item.sessionId,
                 title = title,
-                running = runningBySession[item.sessionId] ?: item.running,
+                running = item.running,
                 blank = effectiveBlank(item.blank, item.sessionId in engagedSessions),
                 parentSessionId = item.parentSessionId,
                 origin = item.origin,
@@ -1649,6 +1758,7 @@ class SessionStore @Inject constructor(
             }
         }
         rebuildTicks.trySend(Unit)
+        if (envelope.type == "turn/start" || envelope.type == "turn/end") acknowledgeTicks.trySend(Unit)
     }
 
     private fun mergeProjectionLocked(key: String, seq: Int, value: JsonElement) {
@@ -1733,13 +1843,18 @@ class SessionStore @Inject constructor(
     }
 
     private fun emitSessionsLocked() {
-        // A parent counts as running while any of its subagents does: the host reports activity on
-        // the child's own row, so a parent that is waiting on three agents would otherwise read as
-        // idle — here and in every surface fed by this list.
-        val busyAncestors = ancestorsOfRunning(sessionRows)
+        // Own running stays own: a running child only contributes to its parent's subagent count.
+        // Completion flags come from the latest Host reading record, never from Session events.
+        val runningChildren = runningSubagentCounts(sessionRows)
         val rows = sessionRows.values.map { row ->
+            val record = readingBySession[row.sessionId]
+            // The desktop hides the open, visible main view's natural unread completion until the
+            // view leaves; an explicit manual mark still shows in that row.
+            val viewing = mainViewForeground && currentBodyReady && currentId == row.sessionId
             row.copy(
-                running = row.running || row.sessionId in busyAncestors,
+                runningSubagentCount = runningChildren[row.sessionId] ?: 0,
+                completionUnread = completionUnreadOf(record, viewing),
+                completionFailed = completionFailedOf(record, viewing),
                 pendingInteraction = pendingInteractionOf(
                     pendingKinds[row.sessionId].orEmpty() + modernQuestionKinds[row.sessionId].orEmpty(),
                 ),
@@ -1840,11 +1955,13 @@ class SessionStore @Inject constructor(
                             listed = extractTitle(item.projections),
                             listedIsCurrent = item.projections?.kind != "cached",
                         )?.also { titleBySession[item.sessionId] = it }
-                        runningBySession.putIfAbsent(item.sessionId, item.running)
+                        // A list baseline reconciles its own running state, even against a known value.
+                        runningBySession[item.sessionId] = item.running
+                        if (item.running) engagedSessions.add(item.sessionId)
                         sessionRows[item.sessionId] = SessionRow(
                             sessionId = item.sessionId,
                             title = title,
-                            running = runningBySession[item.sessionId] ?: item.running,
+                            running = item.running,
                             blank = effectiveBlank(item.blank, item.sessionId in engagedSessions),
                             parentSessionId = item.parentSessionId,
                             origin = item.origin,
@@ -1862,8 +1979,11 @@ class SessionStore @Inject constructor(
                     }
                     sessionRows.values.forEach { recordNotificationMetadataLocked(it, listed = true, host = host) }
                     notificationMetadata.keys.retainAll(sessionRows.keys)
-                    // A session the host no longer lists has nothing left to remember.
+                    // A session the host no longer lists has nothing left to remember. A ready list
+                    // also drops running state for identities it no longer names, matching desktop
+                    // reconcile; reading records belong to the Host and stay until the service stops.
                     engagedSessions.retainAll(sessionRows.keys)
+                    runningBySession.keys.retainAll(sessionRows.keys)
                     emitSessionsLocked()
                 }
                 SessionListRefresh.Done
@@ -1931,6 +2051,25 @@ class SessionStore @Inject constructor(
     @Suppress("UNUSED_PARAMETER")
     fun markSessionSwitchRendered(rows: Int) = Unit
 
+    /**
+     * Record whether the main view is resumed and in front, mirroring the desktop page
+     * visibility/focus gate for reading acknowledgements. ON_RESUME/ON_PAUSE own this value; a
+     * pause only stops writes and a resume may retry a previously failed acknowledgement once.
+     */
+    fun setMainViewForeground(foreground: Boolean) {
+        val changed = synchronized(lock) {
+            if (mainViewForeground == foreground) {
+                false
+            } else {
+                mainViewForeground = foreground
+                // The viewed Session's natural unread visibility follows this gate.
+                emitSessionsLocked()
+                true
+            }
+        }
+        if (changed) acknowledgeTicks.trySend(Unit)
+    }
+
     suspend fun openSession(sessionId: String) = withContext(Dispatchers.Default) {
         val api = apiOrNull() ?: return@withContext
         _loadOlderFailed.value = false
@@ -1950,6 +2089,10 @@ class SessionStore @Inject constructor(
             val same = currentId == sessionId
             currentId = sessionId
             _currentSessionId.value = sessionId
+            // A new selection (or a replaced binding for the same Session): reset retry state, and
+            // wait for this generation's follow snapshot before treating the body as loaded.
+            openBindingEpoch += 1
+            currentBodyReady = false
             currentEvents.clear()
             currentHasMore = false
             currentBlank = sessionRows[sessionId]?.blank ?: true
@@ -1969,8 +2112,12 @@ class SessionStore @Inject constructor(
                 _subagentMode.value = null
                 _commands.value = emptyList()
             }
+            // The previously viewed row stops hiding its natural unread; the new one waits for
+            // its follow snapshot before becoming a hiding view.
+            emitSessionsLocked()
             resolved
         }
+        acknowledgeTicks.trySend(Unit)
         startFollow(sessionId)
         startJobs(sessionId)
         // Everything past the follow stream furnishes the chrome around the transcript — the skill
@@ -2151,8 +2298,13 @@ class SessionStore @Inject constructor(
             // host that predates the feature sends no baseline, and the preview simply waits for
             // the settlement.
             liveAssistant.seed(frame.assistantStream)
+            currentBodyReady = true
+            // The body is now loaded: the selected row hides its natural unread like the desktop
+            // open main view, while a manual mark remains visible.
+            emitSessionsLocked()
             rebuildCurrentLocked()
         }
+        acknowledgeTicks.trySend(Unit)
     }
 
     /** One live event. */
@@ -2240,6 +2392,7 @@ class SessionStore @Inject constructor(
                         if (fresh.isNotEmpty()) {
                             currentEvents.addAll(fresh)
                             currentEvents.sortBy { it.seq }
+                            acknowledgeTicks.trySend(Unit)
                         }
                         currentHasMore = nextHasMore(fresh.size, r.value.hasMore, overDelivered)
                         rebuildCurrentLocked()
@@ -2276,6 +2429,31 @@ class SessionStore @Inject constructor(
                 openSession(r.value.sessionId)
             }
             is RpcResult.Err -> setConnectionError(r.error.message)
+        }
+    }
+
+    /**
+     * Explicit reading mark for one Session (desktop `sessionStatus.mark`). A read mark uses the
+     * latest Host-known completion as its position; the Host clamps it to its completed turn. The
+     * changed record arrives on `sessionStatus/follow`, so nothing is updated optimistically.
+     */
+    suspend fun markSessionUnread(sessionId: String, unread: Boolean, report: Boolean = true): ActionOutcome<Unit> {
+        val api = apiOrNull() ?: return ActionOutcome.Failed()
+        val (ready, throughTurn) = synchronized(lock) {
+            readingReady to (readingBySession[sessionId]?.completedTurn ?: 0)
+        }
+        if (!ready) return ActionOutcome.Failed()
+        val action: SessionReadAction = if (unread) {
+            SessionReadAction.Unread()
+        } else {
+            SessionReadAction.Read(throughTurn = throughTurn)
+        }
+        return when (val result = api.sessionStatusMark(sessionId, action)) {
+            is RpcResult.Ok -> ActionOutcome.Done(Unit)
+            is RpcResult.Err -> {
+                if (report) setConnectionError(result.error.message)
+                ActionOutcome.Failed(result.error.message)
+            }
         }
     }
 

@@ -23,6 +23,13 @@ class CompactWorkspaceTest {
         }
     }
 
+    @Test fun `unread completions and running direct subagents extend the prefix`() {
+        val unread = rows(12).map { if (it.sessionId == "s10") it.copy(completionUnread = true) else it }
+        assertEquals(unread.take(10), compactWorkspaceWindow(unread, 0, emptySet()).rows)
+        val waiting = rows(12).map { if (it.sessionId == "s11") it.copy(runningSubagentCount = 1) else it }
+        assertEquals(waiting.take(11), compactWorkspaceWindow(waiting, 0, emptySet()).rows)
+    }
+
     @Test fun `current beyond fifty reveals the full ordered prefix`() {
         val rows = rows(65)
         assertEquals(rows.take(60), compactWorkspaceWindow(rows, 0, setOf("s60")).rows)

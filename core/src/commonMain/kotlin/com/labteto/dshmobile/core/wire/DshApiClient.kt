@@ -468,6 +468,22 @@ class DshApiClient(
     suspend fun sessionCancel(request: SessionCancelRequest): RpcResult<SessionCancelValue> =
         callRequest("session/cancel", request)
 
+    // ------------------------------------------------------------------ session status
+
+    /**
+     * Named arguments of `sessionStatus/mark` (harness 0.4.0): an explicit unread mark, or a read
+     * position advancing through [SessionReadAction.Read.throughTurn] /
+     * [SessionReadAction.Acknowledge.throughTurn]. The Host confirms through the follow stream.
+     */
+    fun sessionStatusMarkArgs(sessionId: String, action: SessionReadAction): JsonObject = args {
+        put("sessionId", JsonPrimitive(sessionId))
+        put("action", encodeToJsonElement(SessionReadAction.serializer(), action))
+    }
+
+    /** `sessionStatus/mark` — mark one Session read or unread; the stream carries the confirmed record. */
+    suspend fun sessionStatusMark(sessionId: String, action: SessionReadAction): RpcResult<JsonElement> =
+        call("sessionStatus/mark", sessionStatusMarkArgs(sessionId, action), JsonElement.serializer())
+
     // ------------------------------------------------------------------ subagents
 
     /** `subagents/prompt` — delivers human content to a continuable child's inbox. */

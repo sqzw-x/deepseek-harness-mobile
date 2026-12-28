@@ -758,7 +758,7 @@ private fun SessionCard(
     val address = host?.displayAddress
     val identityLine = listOfNotNull(modeLabel, address).joinToString(" · ")
     val mascot = when {
-        session.running -> MascotState.Working
+        session.running || session.runningSubagentCount > 0 -> MascotState.Working
         session.pendingInteraction != null -> MascotState.NeedsYou
         else -> MascotState.Idle
     }
