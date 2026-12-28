@@ -255,7 +255,8 @@ internal fun ChatNodeItem(node: ChatNode, context: ChatNodeContext) {
         // Unknown event types stay visible — that is the compatibility contract — but the
         // structural ones are not "unknown", they are bookkeeping, and printing `step/start` /
         // `step/end` between every tool call buried the actual work in noise. Only known machine
-        // records are hidden; an unknown type stays visible even when marked `ignorable`.
+        // records are hidden; an unknown type stays visible even when marked `ignorable`. It is
+        // drawn here when its enclosing fold is opened, not as a standalone transcript row.
         is OtherNode -> if (node.drawsInTranscript()) {
             // The turn's settled file changes, listed the way the web client lists them. A payload
             // this build cannot read falls through to the raw disclosure like any other event.
@@ -933,4 +934,3 @@ private fun ToolSetChangeRow(node: DeveloperMessageNode) {
         Text(summary, style = DsType.small13, color = DsTheme.colors.labelSecondary)
     }
 }
-

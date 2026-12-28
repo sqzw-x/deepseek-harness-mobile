@@ -216,4 +216,17 @@ class ProcessFoldTest {
         val rows = fold(listOf(user(1), reasoning(2), call(3), answer(4)), turnStarts = emptyList())
         assertEquals(3, rows.size)
     }
+
+    @Test fun `an unknown plugin record does not split a turn's work fold`() {
+        val plugin = OtherNode(4, "plugin:future/record", kotlinx.serialization.json.JsonNull)
+        val rows = fold(
+            listOf(user(2), reasoning(3), plugin, call(5), answer(6)),
+            turnStarts = listOf(1),
+        )
+        assertEquals(listOf(2L, 3L, 6L), rows.map { it.seq })
+        assertEquals(
+            listOf(3L, 4L, 5L),
+            (rows[1] as TranscriptRow.Activity).items.map { it.seq },
+        )
+    }
 }

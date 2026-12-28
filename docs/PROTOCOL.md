@@ -520,7 +520,9 @@ run swallows the sequence numbers of everything after its first, and the hole
 that leaves reads as a gapped journal.
 An `ignorable: true` marks an informational event a reader that does not
 recognise its `type` may skip; this fork still renders unknown events, including
-unknown plugin records, as passthrough rows either way. Only recognised machine
+unknown plugin records, as passthrough rows when their fold is opened. They are
+folded into the surrounding work by default rather than breaking it into multiple
+blocks; only known reader-facing events keep standalone rows. Only recognised machine
 noise, including `plugin:translator/request` and `plugin:translator/result`, is
 hidden from chat. History pages, follow snapshots and live entries preserve the
 flag; the journal and Trajectory retain every event.

@@ -132,8 +132,9 @@ internal fun ChatNode.rendersContent(
  * Only recognised machine noise stays out: structural bookkeeping, job lifecycle records and the
  * translator's request/result records. Unknown types, including plugin records, stay visible even
  * when the harness marks them `ignorable`; that marker never overrides this fork's compatibility
- * contract. Shared by [rendersContent] and [ChatNodeItem] so filtering also removes hidden grouping
- * boundaries. Trajectory still reads every record from the journal.
+ * contract. Visibility is not a fold boundary: an unknown record still joins the surrounding work
+ * by default (see [isDefaultRunMember]). Shared by [rendersContent] and [ChatNodeItem] so filtering
+ * also removes hidden grouping boundaries. Trajectory still reads every record from the journal.
  */
 internal fun OtherNode.drawsInTranscript(): Boolean =
     !isStructuralEventType(type) && type !in TRANSCRIPT_PLUGIN_NOISE_TYPES

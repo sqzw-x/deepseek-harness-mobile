@@ -197,7 +197,10 @@ class ChatNodeVisibilityTest {
         // Known noise is hidden even if a legacy host omitted the marker.
         assertFalse(knownTranslator.rendersContent())
         val rows = groupToolRows(listOf(ToolCallNode(7, "a", "read", "{}", 1, 1), plugin, ToolCallNode(11, "b", "read", "{}", 1, 1)))
-        assertEquals(listOf(7L, 9L, 11L), rows.map { it.seq })
+        // Visibility does not make an unknown record a boundary: it stays visible when the run is
+        // opened, and the calls around it remain one folded activity.
+        assertEquals(listOf(7L), rows.map { it.seq })
+        assertEquals(listOf(7L, 9L, 11L), (rows.single() as TranscriptRow.Activity).items.map { it.seq })
     }
 
     @Test

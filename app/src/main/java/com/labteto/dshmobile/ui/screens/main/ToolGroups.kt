@@ -157,6 +157,19 @@ internal fun isRunAttachment(node: ChatNode): Boolean = when (node) {
     else -> false
 }
 
+/**
+ * Whether an event without its own reader-facing presentation belongs inside the work around it.
+ *
+ * The separators are a whitelist. Only an event this build knows the reader came to see — a reply,
+ * a command, a compaction, a deliverable — gets a row of its own; everything else, including new
+ * plugin records and event types from a newer host, rides in the current run. The desktop group
+ * tree expresses the same default by leaving an unknown node's position unset, which joins the
+ * surrounding step run. Visibility is unchanged: the raw event is still drawn when that run is
+ * expanded, and the journal and Trajectory still retain it.
+ */
+internal fun isDefaultRunMember(node: ChatNode): Boolean =
+    node is OtherNode && node.type !in STANDALONE_EVENT_TYPES
+
 /** Passthrough types that are context rather than work (see `EventClassification.PASSTHROUGH`). */
 private val CONTEXT_EVENT_TYPES = setOf("system/message", "request/context")
 
@@ -167,6 +180,12 @@ private val ATTACHMENT_EVENT_TYPES = setOf(
     "team/task",
     "team/message/queued",
     "team/message/delivered",
+)
+
+/** Event types with a known standalone presentation, so they remain visible fold boundaries. */
+private val STANDALONE_EVENT_TYPES = setOf(
+    "workspace/changes",
+    "deliverables/presented",
 )
 
 /**
@@ -207,6 +226,10 @@ internal fun groupToolRows(nodes: List<ChatNode>): List<TranscriptRow> {
                 flushContext()
                 rows.add(TranscriptRow.Message(it))
             }
+            // A record this build does not know how to present is not a reason to cut a run of
+            // work into several folded blocks. It waits with the injected context and joins the
+            // next run, or keeps one context disclosure when no work follows it.
+            isDefaultRunMember(it) -> if (activity.isNotEmpty()) activity.add(it) else contexts.add(it)
             else -> {
                 flush()
                 flushContext()

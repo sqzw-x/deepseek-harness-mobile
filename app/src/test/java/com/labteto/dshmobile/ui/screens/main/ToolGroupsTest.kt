@@ -130,6 +130,30 @@ class ToolGroupsTest {
         assertTrue(rows[1] is TranscriptRow.Message)
     }
 
+    @Test fun `an unknown plugin record joins the run around it`() {
+        val plugin = OtherNode(2, "plugin:future/record", JsonNull)
+        val rows = groupToolRows(listOf(call(1), plugin, thinking(3), call(4)))
+        assertEquals(1, rows.size)
+        assertEquals(listOf(1L, 2L, 3L, 4L), activity(rows[0]))
+        // It remains readable inside the fold; joining a run never hides the raw record.
+        assertTrue(plugin.rendersContent())
+        assertTrue(plugin in (rows[0] as TranscriptRow.Activity).items)
+    }
+
+    @Test fun `an unknown event before the first step waits for that run`() {
+        val plugin = OtherNode(2, "future/new", JsonNull)
+        val rows = groupToolRows(listOf(user(1), plugin, call(3), call(4)))
+        assertEquals(2, rows.size)
+        assertEquals(listOf(2L, 3L, 4L), activity(rows[1]))
+    }
+
+    @Test fun `a known reader-facing event still separates work`() {
+        val changes = OtherNode(2, "workspace/changes", JsonNull)
+        val rows = groupToolRows(listOf(call(1), changes, call(3)))
+        assertEquals(listOf(1L, 2L, 3L), rows.map { it.seq })
+        assertTrue(rows[1] is TranscriptRow.Message)
+    }
+
     @Test fun `an offloaded image note rides inside the run`() {
         val offload = OtherNode(2, "image/offload", JsonNull)
         val rows = groupToolRows(listOf(call(1), offload, call(3)))
