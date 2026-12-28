@@ -77,9 +77,6 @@ internal class IosConnectNetwork(
     private val relayTokens: KeychainRelayTokens,
 ) : ConnectNetwork {
 
-    override suspend fun probe(host: String, port: Int, timeouts: ProbeTimeouts, config: HostConfig?): HostDescription? =
-        (probeOutcome(host, port, timeouts, config = config) as? ProbeOutcome.Reachable)?.description
-
     /**
      * One unary call, `desktopFiles/canOpen`, which is what the Android probe asks too: no arguments, served
      * by every harness, and its failures arrive classified (refused, timeout, DNS, 403 for the `Host` fence, 401 for

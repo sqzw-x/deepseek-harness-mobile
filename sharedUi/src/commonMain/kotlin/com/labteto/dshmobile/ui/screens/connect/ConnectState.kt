@@ -13,8 +13,11 @@ sealed interface HostProbe {
     /** The probe is in flight. */
     data object Probing : HostProbe
 
-    /** It answered `host.describe`; [description] is what it said. */
-    data class Reachable(val description: HostDescription) : HostProbe
+    /**
+     * It answered the reachability probe; [description] is the home it reported, or null when its
+     * directory listing is unavailable. Reachability never depends on that listing.
+     */
+    data class Reachable(val description: HostDescription?) : HostProbe
 
     /** No answer — switched off, asleep, or on another network. */
     data object Unreachable : HostProbe

@@ -665,10 +665,15 @@ address field takes a bare host, `host:port`, an `http(s)://` URL with a reverse
 the default port is 3080 (the Android app's `parseHostInput`, which is the same code). A connect is the Android app's
 own sequence, over the Darwin client:
 
-1. one unary `desktopFiles/canOpen` call, which is what `DiscoveryEngine.probe` asks. Every
+1. one unary `desktopFiles/canOpen` call, which is what `DiscoveryEngine.probeOutcome` asks. Every
    harness serves it and its failures arrive classified: refused, timeout, DNS, 403 (the `Host` fence),
    401 (no browser session), not a harness, TLS;
 2. the readiness handshake through `ConnectionLoop`: open `/api/remote.mux`, open `$events`, read `ready`.
+
+Reachability and the home directory are separate facts. The home comes from one optional
+`directoryPicker/list` call after the probe; a deployment whose picker cannot list (desktop 0.4
+answers `directory-picker/unavailable`) still reads as reachable in Recent and is still reconnected
+to by itself, showing its last known home.
 
 A harness that answers 401 is remembered, and the connection-lost surface offers **Sign in**: the launch token (or the
 whole startup line the harness prints) is exchanged on its index route over `NSURLSession`, the browser session that
@@ -963,11 +968,6 @@ Open items the port knows about and has deliberately not done, so they are not r
   the end-to-end sign-in works, which is what CI can say.
 - **iOS has no Settings screen**, so there is no way to change appearance or language inside the app; it follows
   the device (and iOS's per-app language setting). The next screens in "The path" include it.
-- **A harness that cannot list directories reads as unreachable.** The Recent card and "reconnect to the last harness"
-  decide a named host is up by the home directory it reports, which comes from one `directoryPicker/list` call after the
-  probe, so a deployment whose picker answers an error is shown "Unreachable" and is not reconnected to by itself. That is
-  how the Android app has always behaved and iOS inherited it; the mock harness answers the call now so the simulator job
-  can show a reachable host.
 - **The Connected page on iOS is a placeholder.** It reports what the screen has to give and has nothing behind it.
 - **`ios-ipa` and `ios-app` build Compose Multiplatform for iOS twice.** The shared module is bigger than the
   M3a one; if the cost of the pair matters, the Release link is the part to look at first.

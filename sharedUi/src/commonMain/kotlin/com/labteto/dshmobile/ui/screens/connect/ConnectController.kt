@@ -232,22 +232,21 @@ class ConnectController(
         supervisorScope {
             hosts.map { host ->
                 async {
-                    val description = runCatching {
+                    val outcome = runCatching {
                         // A remembered host is named, not swept — worth waiting for.
-                        network.probe(host.host, host.port, ProbeTimeouts.Manual, config = host)
+                        network.probeOutcome(host.host, host.port, ProbeTimeouts.Manual, config = host)
                     }.getOrNull()
+                    val reachable = outcome as? ProbeOutcome.Reachable
                     _state.update { current ->
                         current.copy(
                             recentStatus = current.recentStatus + (
                                 host.authority to (
-                                    description?.let { HostProbe.Reachable(it) } ?: HostProbe.Unreachable
+                                    reachable?.let { HostProbe.Reachable(it.description) } ?: HostProbe.Unreachable
                                     )
                                 ),
                         )
                     }
-                    if (description != null) {
-                        store.cacheDescription(host.id, description)
-                    }
+                    reachable?.description?.let { store.cacheDescription(host.id, it) }
                 }
             }.awaitAll()
         }
@@ -288,8 +287,8 @@ class ConnectController(
         if (settings.autoConnectLast) {
             val last = store.hosts.first().firstOrNull { it.belongsTo(mode) }
             if (last != null) {
-                val desc = network.probe(last.host, last.port, ProbeTimeouts.Manual, config = last)
-                if (desc != null) {
+                val outcome = network.probeOutcome(last.host, last.port, ProbeTimeouts.Manual, config = last)
+                if (outcome is ProbeOutcome.Reachable) {
                     connectTo(last)
                     return
                 }

@@ -73,9 +73,11 @@ data class HostConfig(
  * Carries the whole probe answer rather than two fields of it: the sweep already paid for the round
  * trip, and the card wants the session count and the default model too.
  *
- * [description] is null when the harness was identified by its static manifest but its trust fence
- * refused `host.describe` from this address. That is a real find, not a miss — it is a harness with
- * a `--trusted-host` still to add — so it is listed and explained rather than dropped.
+ * [description] is null when the harness's home directory could not be read — the LAN sweep does
+ * not spend a second call for a caption, and a deployment whose picker cannot list answers an
+ * error. That is independent of [trusted]: a reachable harness without a home is still a real find.
+ * A trust-fence refusal is also a find, not a miss — it is a harness with a `--trusted-host` still
+ * to add — so it is listed and explained rather than dropped.
  */
 data class DiscoveredHost(
     val host: String,
@@ -100,14 +102,19 @@ data class DiscoveredHost(
      * `publicHostnames` away — hiding it would send someone looking for a fault that is not there.
      */
     val hostRefused: Boolean = false,
+    /**
+     * Whether the harness accepted an `/api` call from this device.
+     *
+     * Separate from [description] on purpose: a harness that answered the probe is connectable even
+     * when it could not report its home directory.
+     */
+    val trusted: Boolean = description != null,
 ) {
     val authority: String get() = endpointKey(host, port, useTls, basePath)
 
     /** Origin to address this endpoint by. */
     val baseUrl: String get() = harnessBaseUrl(host, port, useTls, basePath)
 
-    /** Whether the harness accepted an `/api` call from this device. */
-    val trusted: Boolean get() = description != null
 }
 
 /** The three ways the app can reach a harness. Persisted as [AppSettings.connectMode]. */

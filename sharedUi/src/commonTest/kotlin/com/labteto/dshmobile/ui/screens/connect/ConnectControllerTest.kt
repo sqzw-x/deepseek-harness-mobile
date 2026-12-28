@@ -45,7 +45,8 @@ class ConnectControllerTest {
             current = transform(current)
         }
 
-        override suspend fun setConnectModeIfUnset(default: suspend () -> String): String = ConnectMode.of(default())
+        override suspend fun setConnectModeIfUnset(default: suspend () -> String): String =
+            current.connectMode.ifBlank { ConnectMode.of(default()) }
 
         override suspend fun rememberHost(
             name: String,
@@ -56,6 +57,7 @@ class ConnectControllerTest {
             description: HostDescription?,
             basePath: String,
         ): HostConfig {
+            val existing = hostList.value.firstOrNull { it.baseUrl == harnessBaseUrl(host, port, useTls, basePath) }
             val config = HostConfig(
                 id = "id-$host-$port",
                 name = name,
@@ -64,7 +66,7 @@ class ConnectControllerTest {
                 isLoopback = isLoopback,
                 useTls = useTls,
                 basePath = basePath,
-                lastHome = description?.home,
+                lastHome = description?.home ?: existing?.lastHome,
             )
             hostList.value = listOf(config) + hostList.value.filterNot { it.baseUrl == config.baseUrl }
             return config
@@ -84,10 +86,8 @@ class ConnectControllerTest {
     private class FakeNetwork : ConnectNetwork {
         var outcome: ProbeOutcome = ProbeOutcome.Refused
         var gate: CompletableDeferred<Unit>? = null
+        var scanResults: List<DiscoveredHost> = emptyList()
         val probed = mutableListOf<String>()
-
-        override suspend fun probe(host: String, port: Int, timeouts: ProbeTimeouts, config: HostConfig?): HostDescription? =
-            (probeOutcome(host, port, timeouts, config = config) as? ProbeOutcome.Reachable)?.description
 
         override suspend fun probeOutcome(
             host: String,
@@ -103,7 +103,14 @@ class ConnectControllerTest {
             return outcome
         }
 
-        override suspend fun scan(ports: List<Int>, onProgress: (Int, Int) -> Unit, onFound: (DiscoveredHost) -> Unit) = emptyList<DiscoveredHost>()
+        override suspend fun scan(
+            ports: List<Int>,
+            onProgress: (Int, Int) -> Unit,
+            onFound: (DiscoveredHost) -> Unit,
+        ): List<DiscoveredHost> {
+            scanResults.forEach(onFound)
+            return scanResults
+        }
 
         override suspend fun scanForRelays(onFound: (DiscoveredHost) -> Unit) = emptyList<DiscoveredHost>()
 
@@ -276,7 +283,7 @@ class ConnectControllerTest {
     @Test
     fun `with reconnect switched off the last harness is only listed`() = runTest {
         val store = FakeStore()
-        store.rememberHost("home", "10.0.0.7", 3080, false, false, null, "")
+        val last = store.rememberHost("home", "10.0.0.7", 3080, false, false, null, "")
         store.current = ConnectSettings(autoConnectLast = false)
         val network = FakeNetwork().apply { outcome = ProbeOutcome.Reachable(null) }
         val link = FakeLink()
@@ -284,5 +291,100 @@ class ConnectControllerTest {
         runCurrent()
         assertTrue(link.connected.isEmpty())
         assertEquals(1, controller.state.value.visibleHosts.size)
+        assertEquals(HostProbe.Reachable(null), controller.state.value.recentStatus[last.authority])
+    }
+
+    @Test
+    fun `a reachable recent row stays reachable when its home directory is unavailable`() = runTest {
+        val store = FakeStore()
+        val host = store.rememberHost("home", "10.0.0.7", 3080, false, false, HostDescription("/home/demo"), "")
+        store.current = ConnectSettings(autoConnectLast = false)
+        val network = FakeNetwork().apply { outcome = ProbeOutcome.Reachable(null) }
+        val controller = ConnectController(backgroundScope, store, network, FakeLink(), FakeSignIn(), NoLoopbackHarness, true)
+        runCurrent()
+        assertEquals(HostProbe.Reachable(null), controller.state.value.recentStatus[host.authority])
+        assertEquals("/home/demo", store.hostList.value.single().lastHome)
+    }
+
+    @Test
+    fun `a failed probe still marks the recent row unreachable`() = runTest {
+        val store = FakeStore()
+        val host = store.rememberHost("home", "10.0.0.7", 3080, false, false, null, "")
+        store.current = ConnectSettings(autoConnectLast = false)
+        val network = FakeNetwork().apply { outcome = ProbeOutcome.TrustFence }
+        val controller = ConnectController(backgroundScope, store, network, FakeLink(), FakeSignIn(), NoLoopbackHarness, true)
+        runCurrent()
+        assertEquals(HostProbe.Unreachable, controller.state.value.recentStatus[host.authority])
+    }
+
+    @Test
+    fun `the harness last used is reconnected to when its home is unavailable`() = runTest {
+        val store = FakeStore()
+        val last = store.rememberHost("home", "10.0.0.7", 3080, false, false, null, "")
+        val network = FakeNetwork().apply { outcome = ProbeOutcome.Reachable(null) }
+        val link = FakeLink()
+        ConnectController(backgroundScope, store, network, link, FakeSignIn(), NoLoopbackHarness, true)
+        runCurrent()
+        assertEquals(listOf(last), link.connected)
+    }
+
+    @Test
+    fun `a relay last used is reconnected to when its home is unavailable`() = runTest {
+        val store = FakeStore()
+        val relay = HostConfig(
+            id = "relay-1",
+            name = "relay",
+            host = "10.0.0.9",
+            port = 3080,
+            relayDeviceId = "device-1",
+        )
+        store.hostList.value = listOf(relay)
+        store.current = ConnectSettings(connectMode = ConnectMode.RELAY)
+        val network = FakeNetwork().apply { outcome = ProbeOutcome.Reachable(null) }
+        val link = FakeLink()
+        ConnectController(backgroundScope, store, network, link, FakeSignIn(), NoLoopbackHarness, true)
+        runCurrent()
+        assertEquals(listOf(relay), link.connected)
+    }
+
+    @Test
+    fun `LAN auto-connect connects to a reachable host whose home is unavailable`() = runTest {
+        val store = FakeStore()
+        store.current = ConnectSettings(autoConnectLast = false, autoConnectLan = true)
+        val found = DiscoveredHost(host = "10.0.0.8", port = 3080, description = null, trusted = true)
+        val network = FakeNetwork().apply {
+            scanResults = listOf(found)
+            outcome = ProbeOutcome.Reachable(null)
+        }
+        val link = FakeLink()
+        ConnectController(backgroundScope, store, network, link, FakeSignIn(), NoLoopbackHarness, true)
+        runCurrent()
+        assertEquals(listOf("10.0.0.8"), link.connected.map { it.host })
+        assertNull(link.connected.single().lastHome)
+    }
+
+    @Test
+    fun `LAN auto-connect ignores a host that did not answer the probe`() = runTest {
+        val store = FakeStore()
+        store.current = ConnectSettings(autoConnectLast = false, autoConnectLan = true)
+        val found = DiscoveredHost(host = "10.0.0.8", port = 3080, description = null, trusted = false)
+        val network = FakeNetwork().apply { scanResults = listOf(found) }
+        val link = FakeLink()
+        ConnectController(backgroundScope, store, network, link, FakeSignIn(), NoLoopbackHarness, true)
+        runCurrent()
+        assertTrue(link.connected.isEmpty())
+    }
+
+    @Test
+    fun `a named host whose home is unavailable keeps its last known home`() = runTest {
+        val rig = Rig(this)
+        runCurrent()
+        rig.store.rememberHost("home", "10.0.0.5", 3080, false, false, HostDescription("/home/demo"), "")
+        rig.network.outcome = ProbeOutcome.Reachable(null)
+        rig.controller.connectManual("10.0.0.5", "3080")
+        runCurrent()
+        val remembered = rig.store.hostList.value.single()
+        assertEquals("/home/demo", remembered.lastHome)
+        assertEquals(listOf(remembered), rig.link.connected)
     }
 }

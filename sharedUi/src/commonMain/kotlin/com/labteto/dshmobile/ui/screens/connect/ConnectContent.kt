@@ -920,11 +920,11 @@ private fun DiscoveredSection(
                     warn = if (host.isRelay) {
                         host.hostRefused || host.fingerprint == null
                     } else {
-                        host.description == null
+                        !host.trusted
                     },
                     actionLabel = when {
                         host.isRelay && !host.hostRefused -> stringResource(Res.string.connect_relay_pair_this)
-                        !host.isRelay && host.description != null -> stringResource(Res.string.connect_button)
+                        !host.isRelay && host.trusted -> stringResource(Res.string.connect_button)
                         else -> null
                     },
                     tagText = if (host.isRelay) {
@@ -935,7 +935,7 @@ private fun DiscoveredSection(
                     onAction = {
                         if (host.isRelay) {
                             if (!host.hostRefused) onPair(host.baseUrl)
-                        } else if (host.description != null) {
+                        } else if (host.trusted) {
                             onConnect(host)
                         }
                     },
@@ -962,6 +962,7 @@ private fun hostDetail(host: DiscoveredHost): String {
         }
         description != null -> basename(description.home).takeIf { it.isNotBlank() }
             ?: stringResource(Res.string.connect_checking)
+        host.trusted -> stringResource(Res.string.connect_reachable)
         else -> stringResource(Res.string.connect_found_untrusted_hint)
     }
 }

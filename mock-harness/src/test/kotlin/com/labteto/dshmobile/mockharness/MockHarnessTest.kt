@@ -2,10 +2,14 @@ package com.labteto.dshmobile.mockharness
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,6 +69,43 @@ class MockHarnessTest {
         val result = body["result"]!!.jsonObject
         assertTrue(result["ok"]!!.jsonPrimitive.boolean)
         assertTrue(result["value"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun aNativeOnlyPickerStillAnswersCanOpenButRefusesListing() {
+        // DSH 0.4.0-rc.1 desktop: the picker is native-only and answers
+        // directory-picker/unavailable (capability=native), while desktopFiles/canOpen still
+        // proves the harness is there. Reachability must not be inferred from the home listing.
+        harness.onFail("directoryPicker/list") {
+            RpcErrorData(
+                code = "directory-picker/unavailable",
+                message = "directory picker is only available in the desktop app",
+                details = buildJsonObject { put("capability", "native") },
+            )
+        }
+        try {
+            val probe = post("/api/desktopFiles/canOpen", envelope("desktopFiles/canOpen"))
+            val probeResult = Json.parseToJsonElement(probe.body()).jsonObject["result"]!!.jsonObject
+            assertTrue(probeResult["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(probeResult["value"]!!.jsonPrimitive.boolean)
+
+            val listing = post("/api/directoryPicker/list", envelope("directoryPicker/list", """{"args":{}}"""))
+            val listingResult = Json.parseToJsonElement(listing.body()).jsonObject["result"]!!.jsonObject
+            assertFalse(listingResult["ok"]!!.jsonPrimitive.boolean)
+            val error = listingResult["error"]!!.jsonObject
+            assertEquals("directory-picker/unavailable", error["code"]!!.jsonPrimitive.content)
+            assertEquals("native", error["details"]!!.jsonObject["capability"]!!.jsonPrimitive.content)
+        } finally {
+            harness.on("directoryPicker/list") { defaultDirectoryListing() }
+        }
+    }
+
+    private fun defaultDirectoryListing(): JsonElement = buildJsonObject {
+        put("path", "C:\\Users\\demo")
+        put("home", "C:\\Users\\demo")
+        putJsonArray("crumbs") {}
+        putJsonArray("entries") {}
+        put("truncated", false)
     }
 
     @Test
